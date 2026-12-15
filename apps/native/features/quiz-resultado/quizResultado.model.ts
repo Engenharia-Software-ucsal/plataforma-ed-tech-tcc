@@ -1,4 +1,8 @@
 export type QuizResultTopic = {
+	questionId: string;
 	label: string;
-	correct: boolean;
+	/** "chute" = acertou, mas avisou que chutou. */
+	outcome: "sabia" | "chute" | "rever";
+	/** Documento de onde a pergunta saiu. */
+	source?: string;
 };

@@ -1,48 +1,103 @@
-import { MapPin } from "lucide-react-native";
+import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { AppText } from "@/components/atoms/AppText";
-import { DifficultyTag } from "@/components/molecules/DifficultyTag";
+import {
+	ChevronRight,
+	ClipboardList,
+	Clock3,
+	MapPin,
+} from "@/components/atoms/icons";
 import type { ClassSession } from "@/features/aulas/aulas.model";
+import { roomLabel, scheduleLabel } from "@/features/aulas/schedule";
 
 export type ClassCardProps = {
 	session: ClassSession;
+	/** "hoje", "amanhã"...: destaca o cartão como a próxima aula. */
+	next?: string;
+	/** Entregas que faltam nesta semana. */
+	dueCount?: number;
 	onPress?: () => void;
 };
 
-export function ClassCard({ session, onPress }: ClassCardProps) {
+function Line({
+	icon,
+	tone = "secondary",
+	children,
+}: {
+	icon: ReactNode;
+	tone?: "secondary" | "muted" | "warning";
+	children: string;
+}) {
+	return (
+		<View className="flex-row items-center gap-2">
+			{icon}
+			<AppText
+				variant="body"
+				tone={tone}
+				className={`flex-1 text-sm ${tone === "warning" ? "font-semibold" : ""}`}
+			>
+				{children}
+			</AppText>
+		</View>
+	);
+}
+
+export function ClassCard({
+	session,
+	next,
+	dueCount = 0,
+	onPress,
+}: ClassCardProps) {
+	const schedule = scheduleLabel(session);
+	const room = roomLabel(session.room);
+
 	return (
 		<Pressable
+			testID={next ? "next-class" : `class-${session.id}`}
 			onPress={onPress}
-			className="flex-row items-center gap-3 rounded-lg-card border border-border-subtle bg-surface-secondary p-4"
+			accessibilityRole="button"
+			className={`flex-row items-center gap-3 rounded-lg-card border p-4 active:opacity-80 ${
+				next
+					? "border-accent-primary bg-accent-light"
+					: "border-border-subtle bg-surface-secondary"
+			}`}
 		>
-			<View className="items-center gap-0.5">
-				<AppText variant="mono" tone="accent" className="font-bold text-base">
-					{session.startTime}
-				</AppText>
-				<AppText variant="mono" tone="muted" className="text-[11px]">
-					{session.endTime}
-				</AppText>
-			</View>
-			<View className="h-12 w-0.5 rounded-full bg-accent-primary" />
-			<View className="flex-1 gap-0.5">
+			<View className="flex-1 gap-1.5">
+				{next ? (
+					<AppText variant="body" tone="accent" className="font-bold text-sm">
+						{next === "agora"
+							? "Aula acontecendo agora"
+							: `Próxima aula: ${next}`}
+					</AppText>
+				) : null}
 				<AppText
-					variant="body"
+					variant="heading"
 					tone="primary"
-					className="font-semibold text-sm"
+					className={`font-semibold ${next ? "text-xl" : "text-[17px]"}`}
 				>
 					{session.subject}
 				</AppText>
-				<AppText variant="body" tone="secondary" className="text-xs">
-					{session.professor}
-				</AppText>
-				<View className="flex-row items-center gap-1.5">
-					<MapPin size={12} color="#A1A1AA" />
-					<AppText variant="body" tone="muted" className="text-xs">
-						{session.room}
-					</AppText>
-				</View>
-				<DifficultyTag {...session.difficulty} />
+				<Line
+					icon={<Clock3 size={16} color="muted" />}
+					tone={schedule ? "secondary" : "muted"}
+				>
+					{schedule ?? "Dia e horário não informados"}
+				</Line>
+				{room ? (
+					<Line icon={<MapPin size={16} color="muted" />}>{room}</Line>
+				) : null}
+				{dueCount > 0 ? (
+					<Line
+						icon={<ClipboardList size={16} color="warning" />}
+						tone="warning"
+					>
+						{dueCount === 1
+							? "1 entrega nesta semana"
+							: `${dueCount} entregas nesta semana`}
+					</Line>
+				) : null}
 			</View>
+			<ChevronRight size={20} color="muted" />
 		</Pressable>
 	);
 }

@@ -1,26 +1,58 @@
 {
 	"expo": {
 		"scheme": "busuucsal-v3",
+		"icon": "./assets/images/icon.png",
 		"userInterfaceStyle": "automatic",
 		"orientation": "default",
 		"web": {
-			"bundler": "metro"
+			"bundler": "metro",
+			"favicon": "./assets/images/favicon.png"
 		},
-		"name": "busuucsal-v3",
+		"name": "Plataforma EdTech",
 		"slug": "busuucsal-v3",
 		"plugins": [
 			"expo-font",
 			"@react-native-google-signin/google-signin",
 			"expo-router",
 			"expo-secure-store",
-			"expo-web-browser"
+			"expo-web-browser",
+			[
+				"expo-splash-screen",
+				{
+					"image": "./assets/images/splash-icon.png",
+					"imageWidth": 160,
+					"backgroundColor": "#F7F3EA",
+					"dark": {
+						"backgroundColor": "#1A2125"
+					}
+				}
+			],
+			[
+				"expo-notifications",
+				{
+					"icon": "./assets/images/android-icon-monochrome.png",
+					"color": "#1F6F6B"
+				}
+			],
+			[
+				"expo-speech-recognition",
+				{
+					"microphonePermission": "O microfone é usado só quando você toca em falar em vez de escrever.",
+					"speechRecognitionPermission": "Transforma sua fala em texto. O app não guarda o áudio."
+				}
+			]
 		],
 		"experiments": {
 			"typedRoutes": true,
 			"reactCompiler": true
 		},
 		"android": {
-			"package": "br.edu.ucsal.busu"
+			"package": "br.edu.ucsal.busu",
+			"adaptiveIcon": {
+				"foregroundImage": "./assets/images/android-icon-foreground.png",
+				"monochromeImage": "./assets/images/android-icon-monochrome.png",
+				"backgroundColor": "#1F6F6B"
+			}
 		},
 		"extra": {
 			"eas": {

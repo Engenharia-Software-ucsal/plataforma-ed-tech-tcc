@@ -1,26 +1,29 @@
-import { useRouter } from "expo-router";
-import { useAtomValue } from "jotai";
+import { type Href, useRouter } from "expo-router";
+import { useAtomValue, useSetAtom } from "jotai";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
+import { AppButton } from "@/components/atoms/AppButton";
+import { AppText } from "@/components/atoms/AppText";
 import {
-	ChevronLeft,
 	Gauge,
 	GraduationCap,
+	type IconColor,
 	Sparkles,
 	TriangleAlert,
-} from "lucide-react-native";
-import { Pressable, View } from "react-native";
-import { AppText } from "@/components/atoms/AppText";
+} from "@/components/atoms/icons";
 import { Container } from "@/components/container";
+import { BackHeader } from "@/components/molecules/BackHeader";
 import { NotificationRow } from "@/components/molecules/NotificationRow";
 import type { NotificationIconName } from "@/features/notificacoes/notificacoes.model";
-import { classroomNotificationsAtom } from "@/state/classroom";
+import { markNoticesSeenAtomAction, noticesAtom } from "@/state/notices";
 
-const ICON_COLOR: Record<string, string> = {
-	accent: "#582CFF",
-	warning: "#F59E0B",
-	danger: "#EF4444",
+const ICON_COLOR: Record<string, IconColor> = {
+	accent: "accent",
+	warning: "warning",
+	danger: "danger",
 };
 
-function iconFor(name: NotificationIconName, color: string) {
+function iconFor(name: NotificationIconName, color: IconColor) {
 	switch (name) {
 		case "sparkles":
 			return <Sparkles size={16} color={color} />;
@@ -35,28 +38,27 @@ function iconFor(name: NotificationIconName, color: string) {
 
 export function NotificacoesScreen() {
 	const router = useRouter();
-	const notifications = useAtomValue(classroomNotificationsAtom);
+	const notifications = useAtomValue(noticesAtom);
+	// Abrir a tela marca tudo como visto; estes continuam com a bolinha nesta visita.
+	const [newIds] = useState(
+		() => new Set(notifications.filter((n) => !n.read).map((n) => n.id)),
+	);
+	const markSeen = useSetAtom(markNoticesSeenAtomAction);
+
+	useEffect(() => {
+		markSeen();
+	}, [markSeen]);
 
 	return (
 		<Container className="bg-surface-primary">
 			<View className="gap-5 p-5">
-				<View className="flex-row items-center gap-3">
-					<Pressable
-						testID="back-button"
-						onPress={() => router.back()}
-						className="h-9 w-9 items-center justify-center rounded-lg-card border border-border-subtle bg-surface-secondary"
-					>
-						<ChevronLeft size={18} color="#FFFFFF" />
-					</Pressable>
-					<AppText
-						variant="heading"
-						tone="primary"
-						className="font-bold text-lg"
-					>
-						Notificações
-					</AppText>
-				</View>
+				<BackHeader title="Avisos" onBack={() => router.back()} />
 
+				{notifications.length === 0 && (
+					<AppText variant="body" tone="muted" className="text-sm">
+						Nenhum aviso por enquanto.
+					</AppText>
+				)}
 				<View className="gap-2.5">
 					{notifications.map((notification) => (
 						<NotificationRow
@@ -69,10 +71,15 @@ export function NotificacoesScreen() {
 							title={notification.title}
 							description={notification.description}
 							timeAgo={notification.timeAgo}
-							read={notification.read}
+							read={notification.read && !newIds.has(notification.id)}
 						/>
 					))}
 				</View>
+				<AppButton
+					variant="outline"
+					label="Ajustar avisos no celular"
+					onPress={() => router.push("/avisos-config" as Href)}
+				/>
 			</View>
 		</Container>
 	);

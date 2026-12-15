@@ -1,11 +1,11 @@
 import { useAtomValue, useSetAtom } from "jotai";
-import { CLASS_SESSIONS } from "@/features/aulas/aulas.model";
+import { findNextClass } from "@/features/aulas/schedule";
+import { weekDeadlines } from "@/features/hoje/deadlines";
 import {
 	availableSemestersAtom,
+	deadlinesAtom,
 	filteredClassSessionsAtom,
-	lastSyncedAtAtom,
 	selectedSemesterAtom,
-	syncClassroomAtomAction,
 	syncStatusAtom,
 } from "@/state/classroom";
 
@@ -15,17 +15,27 @@ export function useAulasViewModel() {
 	const selectedSemester = useAtomValue(selectedSemesterAtom);
 	const setSelectedSemester = useSetAtom(selectedSemesterAtom);
 	const syncStatus = useAtomValue(syncStatusAtom);
-	const lastSyncedAt = useAtomValue(lastSyncedAtAtom);
-	const syncClassroom = useSetAtom(syncClassroomAtomAction);
+	const deadlines = useAtomValue(deadlinesAtom);
+	const now = new Date();
+	const currentSessions = sessions.filter(
+		(session) => (session.semester ?? semesters[0]) === semesters[0],
+	);
+
+	/** Só entre as aulas do semestre mais novo: as antigas não acontecem mais. */
+	const next = findNextClass(currentSessions, now);
+	const due = weekDeadlines(deadlines, now);
 
 	return {
-		sessions,
-		next: sessions[0] ?? CLASS_SESSIONS[0],
+		next,
+		others: sessions.filter((session) => session.id !== next?.session.id),
+		dueCount: (classId: string) =>
+			due.filter((deadline) => deadline.classSessionId === classId).length,
+		missingWeekdays:
+			currentSessions.length > 0 &&
+			currentSessions.every((session) => !session.weekdays?.length),
 		semesters,
 		selectedSemester,
 		setSelectedSemester,
 		syncStatus,
-		lastSyncedAt,
-		syncClassroom,
 	} as const;
 }

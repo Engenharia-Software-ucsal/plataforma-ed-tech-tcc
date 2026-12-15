@@ -14,6 +14,8 @@ function question(correctIndexes: number[] = [0], n = 1) {
 		})),
 		explanation: "É o princípio da responsabilidade única.",
 		sourceExcerpt: "Single Responsibility Principle",
+		difficulty: "medio",
+		hint: "Pense em quantos motivos de mudança.",
 	};
 }
 
@@ -39,7 +41,7 @@ function mockModelSequence(responses: unknown[][]) {
 	});
 }
 
-const input = { minQuestions: 10, maxQuestions: 20, difficulty: "medio" as const };
+const input = { minQuestions: 10, maxQuestions: 20, mix: { facil: 5, medio: 9, dificil: 6 } };
 
 describe("createAiSdkQuizGenerator", () => {
 	it("devolve de 10 a 20 questões validadas e envia o contexto da aula ao modelo", async () => {
@@ -55,7 +57,9 @@ describe("createAiSdkQuizGenerator", () => {
 		expect(drafts).toHaveLength(14);
 		const sentPrompt = JSON.stringify(model.doGenerateCalls[0]?.prompt);
 		expect(sentPrompt).toContain("Resumo sobre SOLID");
-		expect(sentPrompt).toContain("entre 10 e 20");
+		expect(sentPrompt).toContain("Elabore 20 questões");
+		expect(sentPrompt).toMatch(/6 de nível .{1,3}dificil/);
+		expect(drafts[0]).toMatchObject({ difficulty: "medio", hint: expect.any(String) });
 	});
 
 	it("aceita os limites do intervalo", async () => {
@@ -154,7 +158,7 @@ describe("createQuizGeneratorFromEnv", () => {
 		const generator = createQuizGeneratorFromEnv({});
 		const drafts = await generator.generate({ ...input, context: [] });
 		expect(generator.id).toBe("sample");
-		expect(drafts).toHaveLength(10);
+		expect(drafts).toHaveLength(20);
 		expect(drafts[0]?.text).toContain("Questão de exemplo");
 	});
 

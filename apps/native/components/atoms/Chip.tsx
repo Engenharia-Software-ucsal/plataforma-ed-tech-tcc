@@ -42,7 +42,7 @@ export function Chip({
 		<View
 			testID={testID}
 			className={cn(
-				"flex-row items-center gap-1 rounded-sm-card px-2 py-1",
+				"flex-row items-center gap-1 rounded-sm-card px-2.5 py-1",
 				BG_CLASS[tone],
 				className,
 			)}
@@ -52,7 +52,7 @@ export function Chip({
 			<AppText
 				variant="caption"
 				tone={TEXT_TONE[tone]}
-				className="font-semibold text-[10px]"
+				className="font-semibold text-[13px]"
 			>
 				{label}
 			</AppText>

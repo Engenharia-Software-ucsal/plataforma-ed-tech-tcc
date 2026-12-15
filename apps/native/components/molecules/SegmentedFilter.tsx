@@ -22,8 +22,10 @@ export function SegmentedFilter<T extends string>({
 						key={option}
 						testID={`filter-${option}`}
 						onPress={() => onChange(option)}
+						accessibilityRole="radio"
+						accessibilityState={{ checked: active }}
 						className={cn(
-							"flex-1 items-center justify-center rounded-sm-card border py-2",
+							"min-h-11 flex-1 items-center justify-center rounded-sm-card border py-2",
 							active
 								? "border-accent-primary bg-accent-primary"
 								: "border-border-subtle bg-surface-secondary",
@@ -31,8 +33,8 @@ export function SegmentedFilter<T extends string>({
 					>
 						<AppText
 							variant="caption"
-							tone={active ? "primary" : "muted"}
-							className="font-semibold text-xs"
+							tone={active ? "onAccent" : "muted"}
+							className="font-semibold text-sm"
 						>
 							{option}
 						</AppText>

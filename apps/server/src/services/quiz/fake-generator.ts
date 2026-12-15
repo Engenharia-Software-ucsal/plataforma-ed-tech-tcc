@@ -10,12 +10,12 @@ export const SAMPLE_GENERATOR_ID = "sample";
 export function createFakeQuizGenerator(): QuizGenerator {
 	return {
 		id: SAMPLE_GENERATOR_ID,
-		async generate({ context, minQuestions }) {
+		async generate({ context, maxQuestions }) {
 			const lines = context.length > 0 ? context : ["Conteúdo geral da aula."];
 			const topic = "Revisão geral";
 
 			const questions: QuizQuestionDraft[] = [];
-			for (let i = 0; i < minQuestions; i++) {
+			for (let i = 0; i < maxQuestions; i++) {
 				const sourceExcerpt = lines[i % lines.length] ?? lines[0] ?? "";
 
 				questions.push({

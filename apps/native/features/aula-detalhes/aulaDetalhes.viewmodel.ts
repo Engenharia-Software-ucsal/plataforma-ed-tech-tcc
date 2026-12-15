@@ -1,50 +1,37 @@
-import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback } from "react";
-import { Linking } from "react-native";
-import {
-	AULA_DETALHES_MOCK,
-	type ClassroomFile,
-} from "@/features/aula-detalhes/aulaDetalhes.model";
+import { useLocalSearchParams } from "expo-router";
+import { useAtomValue, useSetAtom } from "jotai";
+import { useIngestionStatus } from "@/features/aula-detalhes/ingestionStatus.viewmodel";
+import type { MaterialReading } from "@/features/aula-detalhes/materiais";
 import {
 	classDetailsMapAtom,
+	deadlinesAtom,
 	updateClassScheduleAtomAction,
 } from "@/state/classroom";
 
-export type AulaDetalhesTab = "materiais" | "ia";
-
-const activeTabAtom = atom<AulaDetalhesTab>("materiais");
-
-export function useAulaDetalhesViewModel(classId?: string) {
-	const [activeTab, setActiveTab] = useAtom(activeTabAtom);
+/** A aula do endereço da tela, com os prazos dela e o andamento da leitura dos PDFs. */
+export function useAulaDetalhesViewModel() {
+	const { id } = useLocalSearchParams<{ id?: string }>();
 	const detailsMap = useAtomValue(classDetailsMapAtom);
-	const updateScheduleAtom = useSetAtom(updateClassScheduleAtomAction);
+	const deadlines = useAtomValue(deadlinesAtom);
+	const updateSchedule = useSetAtom(updateClassScheduleAtomAction);
 
-	const effectiveId = classId || "aula-eng-soft-04";
-	const data = detailsMap[effectiveId] ?? AULA_DETALHES_MOCK;
-
-	const openMaterial = useCallback(async (file: ClassroomFile) => {
-		if (file.fileUrl) {
-			await Linking.openURL(file.fileUrl);
-		}
-	}, []);
-
-	const updateSchedule = useCallback(
-		async (input: { startTime: string; endTime: string; room: string }) => {
-			await updateScheduleAtom({
-				id: data.id,
-				startTime: input.startTime,
-				endTime: input.endTime,
-				room: input.room,
-			});
-		},
-		[data.id, updateScheduleAtom],
-	);
+	/** Ausente quando a aula não foi sincronizada neste aparelho. */
+	const data = id ? detailsMap[id] : undefined;
+	const pdfs = data?.files.filter((file) => file.materialType === "pdf") ?? [];
+	const { status, retry } = useIngestionStatus(data?.id, pdfs.length > 0);
+	const readingOf = (fileId: string): MaterialReading | undefined =>
+		status?.materials.find((material) => material.id === fileId);
 
 	return {
 		data,
-		activeTab,
-		setActiveTab,
-		openMaterial,
+		pdfs: pdfs.map((file) => ({
+			id: file.id,
+			name: file.name,
+			reading: readingOf(file.id),
+		})),
+		deadlines: deadlines.filter((deadline) => deadline.classSessionId === id),
+		readingOf,
+		retryReading: retry,
 		updateSchedule,
 	} as const;
 }

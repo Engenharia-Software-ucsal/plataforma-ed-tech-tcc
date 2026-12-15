@@ -40,7 +40,9 @@ describe("useIngestionStatus", () => {
 			.mockResolvedValueOnce(response({ pending: 1, ready: 1 }))
 			.mockResolvedValue(response({ ready: 2 }));
 
-		const { result } = await renderHook(() => useIngestionStatus("aula-1", true));
+		const { result } = await renderHook(() =>
+			useIngestionStatus("aula-1", true),
+		);
 		await waitFor(() => expect(result.current.status?.counts.pending).toBe(1));
 
 		await act(async () => {
@@ -74,7 +76,9 @@ describe("useIngestionStatus", () => {
 		queryMock
 			.mockResolvedValueOnce(response({ pending: 1 }))
 			.mockResolvedValue(null);
-		const { result } = await renderHook(() => useIngestionStatus("aula-1", true));
+		const { result } = await renderHook(() =>
+			useIngestionStatus("aula-1", true),
+		);
 		await waitFor(() => expect(result.current.status?.counts.pending).toBe(1));
 		await act(async () => {
 			await jest.advanceTimersByTimeAsync(INGESTION_POLL_INTERVAL_MS);
@@ -86,7 +90,9 @@ describe("useIngestionStatus", () => {
 		queryMock
 			.mockResolvedValueOnce(response({ failed: 1 }))
 			.mockResolvedValue(response({ processing: 1 }));
-		const { result } = await renderHook(() => useIngestionStatus("aula-1", true));
+		const { result } = await renderHook(() =>
+			useIngestionStatus("aula-1", true),
+		);
 		await waitFor(() => expect(result.current.status?.counts.failed).toBe(1));
 
 		await act(async () => {
@@ -94,6 +100,8 @@ describe("useIngestionStatus", () => {
 		});
 
 		expect(startMock).toHaveBeenCalledWith({ classSessionId: "aula-1" });
-		await waitFor(() => expect(result.current.status?.counts.processing).toBe(1));
+		await waitFor(() =>
+			expect(result.current.status?.counts.processing).toBe(1),
+		);
 	});
 });

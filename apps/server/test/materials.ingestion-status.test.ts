@@ -26,6 +26,7 @@ describe("ingestionReason", () => {
 	it("só informa motivo para materiais não suportados ou com falha", () => {
 		expect(ingestionReason("unsupported", UNSUPPORTED_MESSAGES.scanned)).toBe("scanned");
 		expect(ingestionReason("failed", "ECONNRESET detalhe interno")).toBe("error");
+		expect(ingestionReason("failed", "Your prepayment credits are depleted. Please go")).toBe("ai_limit");
 		expect(ingestionReason("ready", null)).toBeNull();
 		expect(ingestionReason("pending", null)).toBeNull();
 		expect(ingestionReason("processing", null)).toBeNull();

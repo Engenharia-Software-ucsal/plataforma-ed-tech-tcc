@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { classSessions, courseMaterials } from "../../db/schema/index.js";
+import { isStudyMaterial } from "../study-material.js";
 import type { ContextRetriever } from "./ports.js";
 
 /**
@@ -25,17 +26,20 @@ export function createClassroomMetadataContextRetriever(
 				.from(courseMaterials)
 				.where(eq(courseMaterials.classSessionId, classSessionId));
 
-			const topics: string[] = session?.topics ?? [];
+			const described = materials.filter(
+				(m: typeof courseMaterials.$inferSelect) =>
+					isStudyMaterial(m) && m.summary,
+			);
+			if (described.length === 0) return [];
 
+			const topics: string[] = session?.topics ?? [];
 			const context: string[] = [];
 			if (topics.length > 0) {
 				context.push(`Tópicos da aula: ${topics.join(", ")}.`);
 			}
 
-			for (const material of materials) {
-				if (material.summary) {
-					context.push(`[${material.title}] ${material.summary}`);
-				}
+			for (const material of described) {
+				context.push(`[${material.title}] ${material.summary}`);
 			}
 
 			return context;

@@ -158,6 +158,17 @@ describe("quiz tRPC router", () => {
 		expect(db.attemptsStore[0].userId).toBe("user-1");
 	});
 
+	it("respeita a quantidade que o aluno escolheu e recusa as outras", async () => {
+		const request = (questionCount?: any) =>
+			callerFor(mockUser).quiz.requestGeneration({ classSessionId: CLASS_ID, questionCount });
+		for (const count of [3, 5, 10]) {
+			const { quizId } = await request(count);
+			expect(db.quizzesStore.find((q) => q.id === quizId).questionsJson).toHaveLength(count);
+		}
+		expect(db.banksStore).toHaveLength(1);
+		await expect(request(7)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+
 	it("alunos diferentes sorteiam do mesmo banco, cada um com o seu quiz", async () => {
 		const first = await callerFor(mockUser).quiz.requestGeneration({ classSessionId: CLASS_ID });
 		const second = await callerFor({ ...mockUser, id: "user-2" }).quiz.requestGeneration({
@@ -174,16 +185,22 @@ describe("quiz tRPC router", () => {
 		const ids = (quizId: string) =>
 			db.quizzesStore.find((q) => q.id === quizId).questionsJson.map((q: any) => q.id);
 
-		const q1 = (await caller.quiz.requestGeneration({ classSessionId: CLASS_ID })).quizId;
-		await caller.quiz.submitAttempt({ quizId: q1, answers: answerCorrectly(q1), timeSpentSeconds: 1 });
-		const q2 = (await caller.quiz.requestGeneration({ classSessionId: CLASS_ID })).quizId;
+		const drawAndAnswer = async () => {
+			const { quizId } = await caller.quiz.requestGeneration({ classSessionId: CLASS_ID });
+			await caller.quiz.submitAttempt({ quizId, answers: answerCorrectly(quizId), timeSpentSeconds: 1 });
+			return ids(quizId) as string[];
+		};
 
-		expect(ids(q2).filter((id: string) => ids(q1).includes(id))).toHaveLength(0);
+		const seen = new Set<string>(await drawAndAnswer());
+		const bankSize = db.banksStore[0].questionsJson.length;
+		while (seen.size + 5 <= bankSize) {
+			const drawn = await drawAndAnswer();
+			expect(drawn.filter((id) => seen.has(id))).toHaveLength(0);
+			for (const id of drawn) seen.add(id);
+		}
 
-		await caller.quiz.submitAttempt({ quizId: q2, answers: answerCorrectly(q2), timeSpentSeconds: 1 });
-		const q3 = (await caller.quiz.requestGeneration({ classSessionId: CLASS_ID })).quizId;
-
-		expect(ids(q3)).toHaveLength(5);
+		// Sobraram menos de cinco inéditas: completa o quiz com repetidas.
+		expect(await drawAndAnswer()).toHaveLength(5);
 		expect(db.banksStore).toHaveLength(1);
 	});
 

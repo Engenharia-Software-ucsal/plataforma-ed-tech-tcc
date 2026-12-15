@@ -65,3 +65,4 @@ graphify-out
 *.apk
 __pycache__/
 .worktrees/
+docs/neurodivergencia-base-cientifica.md

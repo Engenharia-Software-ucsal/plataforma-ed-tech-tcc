@@ -22,6 +22,11 @@ export const classSessions = pgTable("class_sessions", {
 	semester: varchar("semester", { length: 16 }).notNull().default("2026.2"),
 	startTime: text("start_time").notNull(),
 	endTime: text("end_time").notNull(),
+	/** Dias em que há aula, de 0 (domingo) a 6 (sábado). Vazio = ainda não informado. */
+	weekdays: integer("weekdays")
+		.array()
+		.notNull()
+		.default(sql`'{}'::integer[]`),
 	subject: text("subject").notNull(),
 	professor: text("professor").notNull(),
 	room: text("room").notNull(),

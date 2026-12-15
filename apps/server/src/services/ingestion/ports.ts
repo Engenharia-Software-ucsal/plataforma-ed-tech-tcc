@@ -33,13 +33,18 @@ export function unsupportedReason(error: string | null | undefined): Unsupported
 	return "format";
 }
 
+/** O provedor de IA recusou por saldo ou limite de uso: o arquivo em si não tem problema. */
+const AI_LIMIT =
+	/credits? (?:are|is) depleted|quota|RESOURCE_EXHAUSTED|rate limit/i;
+
 /** Motivo mostrado ao aluno: só "unsupported" e "failed" têm um; os demais estados não. */
 export function ingestionReason(
 	status: string,
 	error: string | null | undefined,
-): UnsupportedReason | "error" | null {
+): UnsupportedReason | "ai_limit" | "error" | null {
 	if (status === "unsupported") return unsupportedReason(error);
-	if (status === "failed") return "error";
+	if (status === "failed")
+		return AI_LIMIT.test(error ?? "") ? "ai_limit" : "error";
 	return null;
 }
 

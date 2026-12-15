@@ -2,13 +2,14 @@ import crypto from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runSeed } from "../src/db/seed.js";
+import { enrollUserInClasses } from "../src/services/class-enrollment.service.js";
 import {
 	fetchClassroomSnapshotWithToken,
 	inferCourseSemester,
 	parseClassroomScheduleAndRoom,
+	parseWeekdays,
 	syncClassroomForUser,
 } from "../src/services/classroom.service.js";
-import { enrollUserInClasses } from "../src/services/class-enrollment.service.js";
 import { appRouter } from "../src/trpc/router.js";
 import { createClassroomMockDatabase } from "./helpers/classroom-mock-db.js";
 
@@ -23,7 +24,10 @@ describe("Google Classroom Service & tRPC Integration", () => {
 	describe("parseClassroomScheduleAndRoom", () => {
 		it("extracts HH:MM range and room from section and room fields", () => {
 			expect(
-				parseClassroomScheduleAndRoom("Matutino 08:00 - 09:30", "Sala 302 · Bloco A"),
+				parseClassroomScheduleAndRoom(
+					"Matutino 08:00 - 09:30",
+					"Sala 302 · Bloco A",
+				),
 			).toEqual({
 				startTime: "08:00",
 				endTime: "09:30",
@@ -54,13 +58,32 @@ describe("Google Classroom Service & tRPC Integration", () => {
 		});
 	});
 
+	describe("parseWeekdays", () => {
+		it.each([
+			["Seg e Qua 19:00 - 20:40", [1, 3]],
+			["Terça-feira e Quinta-feira · 18h30 às 21h10", [2, 4]],
+			["SÁB 08:00 - 11:30 · Lab 2", [6]],
+			["Segunda a Sexta 08:00 - 09:30", [1, 2, 3, 4, 5]],
+			["Seg/Qua/Sex 08:00-09:30", [1, 3, 5]],
+			["Noturno 19:00 - 21:40", []],
+			["Segunda chamada", []],
+			[null, []],
+		])("%s", (section, expected) => {
+			expect(parseWeekdays(section)).toEqual(expected);
+		});
+	});
+
 	describe("inferCourseSemester", () => {
 		it("extracts semester from course name, section, creationTime, or fallback", () => {
 			expect(inferCourseSemester("Estrutura de Dados 2025.1", null, null)).toBe(
 				"2025.1",
 			);
 			expect(
-				inferCourseSemester("Engenharia de Software", "Turma 2026-2 · Matutino", null),
+				inferCourseSemester(
+					"Engenharia de Software",
+					"Turma 2026-2 · Matutino",
+					null,
+				),
 			).toBe("2026.2");
 			expect(
 				inferCourseSemester(
@@ -83,7 +106,9 @@ describe("Google Classroom Service & tRPC Integration", () => {
 			vi.spyOn(OAuth2Client.prototype, "request").mockImplementation(
 				async (opts: any) => {
 					const url = String(opts.url);
-					if (url.endsWith("/courses?courseStates=ACTIVE")) {
+					if (
+						url.endsWith("/courses?courseStates=ACTIVE&courseStates=ARCHIVED")
+					) {
 						return {
 							data: {
 								courses: [
@@ -100,7 +125,9 @@ describe("Google Classroom Service & tRPC Integration", () => {
 					if (url.endsWith("/courses/gc-course-1/teachers")) {
 						return {
 							data: {
-								teachers: [{ profile: { name: { fullName: "Prof. Ana Silva" } } }],
+								teachers: [
+									{ profile: { name: { fullName: "Prof. Ana Silva" } } },
+								],
 							},
 						} as any;
 					}
@@ -121,14 +148,16 @@ describe("Google Classroom Service & tRPC Integration", () => {
 									{
 										id: "m1",
 										title: "Slides SOLID",
-										description: "Material de aula sobre inversão de dependência",
+										description:
+											"Material de aula sobre inversão de dependência",
 										materials: [
 											{
 												driveFile: {
 													driveFile: {
 														id: "df1",
 														title: "Slides - Aula 04.pdf",
-														alternateLink: "https://drive.google.com/file/d/df1",
+														alternateLink:
+															"https://drive.google.com/file/d/df1",
 													},
 												},
 											},
@@ -159,7 +188,8 @@ describe("Google Classroom Service & tRPC Integration", () => {
 										id: "cw1",
 										title: "Entrega: Refatoração SOLID",
 										description: "Submeter link do repositório até sexta",
-										alternateLink: "https://classroom.google.com/c/gc-course-1/a/cw1",
+										alternateLink:
+											"https://classroom.google.com/c/gc-course-1/a/cw1",
 									},
 								],
 							},
@@ -172,7 +202,8 @@ describe("Google Classroom Service & tRPC Integration", () => {
 									{
 										id: "ann1",
 										text: "Lembrem-se de revisar o princípio de substituição de Liskov.",
-										alternateLink: "https://classroom.google.com/c/gc-course-1/p/ann1",
+										alternateLink:
+											"https://classroom.google.com/c/gc-course-1/p/ann1",
 									},
 								],
 							},
@@ -182,7 +213,8 @@ describe("Google Classroom Service & tRPC Integration", () => {
 				},
 			);
 
-			const snapshot = await fetchClassroomSnapshotWithToken("mock-refresh-token");
+			const snapshot =
+				await fetchClassroomSnapshotWithToken("mock-refresh-token");
 			expect(snapshot).toHaveLength(1);
 			expect(snapshot[0]?.subject).toBe("Arquitetura de Software");
 			expect(snapshot[0]?.professor).toBe("Prof. Ana Silva");
@@ -307,7 +339,11 @@ describe("Google Classroom Service & tRPC Integration", () => {
 			const engSw = list.find((c) => c.subject === "Engenharia de Software");
 			expect(engSw).toBeDefined();
 			expect(engSw?.semester).toBe("2026.2");
-			expect(engSw?.topics).toEqual(["SOLID", "Microsserviços", "Circuit Breaker"]);
+			expect(engSw?.topics).toEqual([
+				"SOLID",
+				"Microsserviços",
+				"Circuit Breaker",
+			]);
 
 			const details = await caller.class.byId({ id: engSw!.id });
 			expect(details.subject).toBe("Engenharia de Software");
@@ -315,15 +351,11 @@ describe("Google Classroom Service & tRPC Integration", () => {
 		});
 
 		it("updates schedule and room locally via class.updateSchedule and throws NOT_FOUND for invalid id", async () => {
-			const caller = appRouter.createCaller({
-				db: mockDb as any,
-				user: null,
-				req: {} as any,
-				res: {} as any,
-			});
+			const caller = studentCaller();
 
 			await syncClassroomForUser({ db: mockDb, refreshToken: null });
 			const firstClass = mockDb.classSessionsStore[0];
+			await enrollUserInClasses(mockDb, mockUser.id, [firstClass!.id]);
 
 			const updated = await caller.class.updateSchedule({
 				id: firstClass!.id,
@@ -361,21 +393,83 @@ describe("Google Classroom Service & tRPC Integration", () => {
 			const notifications = await caller.class.notifications();
 
 			expect(notifications.length).toBeGreaterThan(0);
+			expect(notifications.some((n) => n.materialType === "announcement")).toBe(
+				true,
+			);
+			expect(notifications.some((n) => n.materialType === "assignment")).toBe(
+				true,
+			);
 			expect(
-				notifications.some((n) => n.materialType === "announcement"),
-			).toBe(true);
-			expect(
-				notifications.some((n) => n.materialType === "assignment"),
-			).toBe(true);
-			expect(
-				notifications.every(
-					(n) => !n.title.toLowerCase().includes("ônibus"),
-				),
+				notifications.every((n) => !n.title.toLowerCase().includes("ônibus")),
 			).toBe(true);
 
 			const seedRes = await runSeed(mockDb);
 			expect(seedRes.usedFallbackSeed).toBe(true);
 			expect(seedRes.syncedCourses).toBe(7);
+		});
+
+		it("revokes stale class_enrollments on confirmed sync and preserves them on transient API failure", async () => {
+			const makeCourse = (id: string, subject: string, semester: string) => ({
+				googleCourseId: id,
+				semester,
+				startTime: "08:00",
+				endTime: "09:30",
+				subject,
+				professor: "Prof. Ana",
+				room: "Sala 101",
+				topics: ["Intro"],
+				difficultyLevel: "medio" as const,
+				difficultyScore: "3.0",
+				difficultyReviewCount: 1,
+				materials: [],
+			});
+
+			const activeCourse = makeCourse("gc-active", "Compiladores", "2026.2");
+			const archivedCourse = makeCourse("gc-archived", "Algoritmos", "2025.2");
+			const droppedCourse = makeCourse("gc-dropped", "Cálculo III", "2026.2");
+
+			// 1. Primeira sincronização com 3 turmas (ativa, arquivada e uma que será removida)
+			await syncClassroomForUser({
+				db: mockDb,
+				userId: mockUser.id,
+				refreshToken: "rt-valid",
+				fetcher: async () => [activeCourse, archivedCourse, droppedCourse],
+			});
+			expect(mockDb.enrollmentsStore).toHaveLength(3);
+
+			// 2. Segunda sincronização: aluno saiu de gc-dropped, mantém ativa + arquivada
+			await syncClassroomForUser({
+				db: mockDb,
+				userId: mockUser.id,
+				refreshToken: "rt-valid",
+				fetcher: async () => [activeCourse, archivedCourse],
+			});
+			const caller = studentCaller();
+			const remaining = await caller.class.list();
+			expect(remaining.map((c) => c.googleCourseId).sort()).toEqual([
+				"gc-active",
+				"gc-archived",
+			]);
+
+			// 3. Falha transitória da API não deve revogar matrículas existentes
+			await syncClassroomForUser({
+				db: mockDb,
+				userId: mockUser.id,
+				refreshToken: "rt-valid",
+				fetcher: async () => {
+					throw new Error("CLASSROOM_COURSES_FETCH_FAILED");
+				},
+			});
+			expect(mockDb.enrollmentsStore).toHaveLength(2);
+
+			// 4. Resposta confirmada vazia revoga todas as matrículas
+			await syncClassroomForUser({
+				db: mockDb,
+				userId: mockUser.id,
+				refreshToken: "rt-valid",
+				fetcher: async () => [],
+			});
+			expect(mockDb.enrollmentsStore).toHaveLength(0);
 		});
 	});
 });

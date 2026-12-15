@@ -1,6 +1,16 @@
-import { atom, useAtom, useSetAtom } from "jotai";
+import { atom, useSetAtom, useStore } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { TrpcClientError, type TrpcQuiz, trpc } from "@/utils/trpc";
+import { sourceTitles } from "@/features/quiz/quiz.model";
+import { easiestFirst, reorderRemaining } from "@/features/quiz/quiz-path";
+import { supportsAtom } from "@/state/learning";
+import { quizLengthAtom } from "@/state/quiz-length";
+import {
+	type Certainty,
+	type QuizAnswer,
+	TrpcClientError,
+	type TrpcQuiz,
+	trpc,
+} from "@/utils/trpc";
 
 export type LastQuizAttemptResult = {
 	quizId: string;
@@ -8,7 +18,14 @@ export type LastQuizAttemptResult = {
 	score: number;
 	correct: number;
 	total: number;
-	topics: Array<{ questionId: string; label: string; correct: boolean }>;
+	topics: Array<{
+		questionId: string;
+		label: string;
+		correct: boolean;
+		/** Ausente quando o aluno travou e pediu a resposta. */
+		certainty?: Certainty;
+		source?: string;
+	}>;
 };
 
 /** Lido pela tela de resultado — ver quizResultado.viewmodel.ts. */
@@ -16,41 +33,55 @@ export const lastQuizAttemptResultAtom = atom<LastQuizAttemptResult | null>(
 	null,
 );
 
-const quizIndexAtom = atom(0);
-const quizSelectedOptionAtom = atom<string | null>(null);
-
 type QuizLoadState =
 	| { status: "loading" }
 	| { status: "error"; message: string }
 	| { status: "ready"; quiz: TrpcQuiz };
+
+/** Cada pergunta tem dois momentos: responder e, depois de conferir, ver o porquê. */
+export type QuizPhase = "answer" | "feedback";
+
+function messageOf(err: unknown, fallback: string): string {
+	return err instanceof TrpcClientError || err instanceof Error
+		? err.message
+		: fallback;
+}
 
 export function useQuizViewModel(params: {
 	classSessionId?: string;
 	materialId?: string;
 	quizId?: string;
 }) {
-	const [index, setIndex] = useAtom(quizIndexAtom);
-	const [selectedOptionId, setSelectedOptionId] = useAtom(
-		quizSelectedOptionAtom,
-	);
 	const [state, setState] = useState<QuizLoadState>({ status: "loading" });
+	const [index, setIndex] = useState(0);
+	const [phase, setPhase] = useState<QuizPhase>("answer");
+	const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
+	const [certainty, setCertainty] = useState<Certainty | null>(null);
+	const [submitting, setSubmitting] = useState(false);
+	const [submitError, setSubmitError] = useState<string | null>(null);
+	const store = useStore();
 	const setLastResult = useSetAtom(lastQuizAttemptResultAtom);
 
-	const answersRef = useRef<Record<string, string>>({});
+	const answersRef = useRef<Map<string, QuizAnswer>>(new Map());
 	const startedAtRef = useRef(Date.now());
-	const [submitting, setSubmitting] = useState(false);
 
 	const { classSessionId, materialId, quizId } = params;
+
+	const openQuestion = useCallback((next: number) => {
+		setIndex(next);
+		setPhase("answer");
+		setSelectedOptionId(null);
+		setCertainty(null);
+	}, []);
 
 	useEffect(() => {
 		let active = true;
 
 		async function load() {
 			setState({ status: "loading" });
-			setIndex(0);
-			setSelectedOptionId(null);
-			answersRef.current = {};
-			startedAtRef.current = Date.now();
+			openQuestion(0);
+			setSubmitError(null);
+			answersRef.current = new Map();
 
 			try {
 				let resolvedQuizId = quizId;
@@ -61,21 +92,24 @@ export function useQuizViewModel(params: {
 					const generated = await trpc.quiz.requestGeneration.mutate({
 						classSessionId,
 						materialId,
+						// Lido só na hora de gerar: mudar a escolha não troca um quiz já aberto.
+						questionCount: store.get(quizLengthAtom),
 					});
 					resolvedQuizId = generated.quizId;
 				}
 
 				const quiz = await trpc.quiz.getById.query({ quizId: resolvedQuizId });
 				if (!active) return;
-				setState({ status: "ready", quiz });
+				startedAtRef.current = Date.now();
+				setState({
+					status: "ready",
+					quiz: { ...quiz, questionsJson: easiestFirst(quiz.questionsJson) },
+				});
 			} catch (err) {
 				if (!active) return;
 				setState({
 					status: "error",
-					message:
-						err instanceof TrpcClientError || err instanceof Error
-							? err.message
-							: "Não foi possível carregar o quiz.",
+					message: messageOf(err, "Não foi possível carregar o quiz."),
 				});
 			}
 		}
@@ -84,101 +118,129 @@ export function useQuizViewModel(params: {
 		return () => {
 			active = false;
 		};
-	}, [classSessionId, materialId, quizId, setIndex, setSelectedOptionId]);
+	}, [classSessionId, materialId, quizId, openQuestion, store]);
 
-	const question =
-		state.status === "ready" ? state.quiz.questionsJson[index] : undefined;
-	const total = state.status === "ready" ? state.quiz.questionsJson.length : 0;
+	const quiz = state.status === "ready" ? state.quiz : undefined;
+	const question = quiz?.questionsJson[index];
+	const total = quiz?.questionsJson.length ?? 0;
 	const isLast = index === total - 1;
+	const canCheck = selectedOptionId !== null && certainty !== null;
 
-	const selectOption = useCallback(
-		(id: string) => {
-			setSelectedOptionId(id);
-		},
-		[setSelectedOptionId],
-	);
+	const check = useCallback(() => {
+		if (!question || !selectedOptionId || !certainty) return;
+		answersRef.current.set(question.id, {
+			questionId: question.id,
+			optionId: selectedOptionId,
+			certainty,
+		});
+		setPhase("feedback");
+	}, [question, selectedOptionId, certainty]);
+
+	/** "Travei nesta": mostra a resposta e conta como não respondida. */
+	const reveal = useCallback(() => {
+		if (!question) return;
+		answersRef.current.delete(question.id);
+		setSelectedOptionId(null);
+		setCertainty(null);
+		setPhase("feedback");
+	}, [question]);
 
 	const goNext = useCallback(async (): Promise<
 		"next" | "submitted" | "error" | "noop"
 	> => {
-		if (state.status !== "ready" || !question || !selectedOptionId)
-			return "noop";
-
-		answersRef.current[question.id] = selectedOptionId;
+		if (!quiz || phase !== "feedback") return "noop";
 
 		if (!isLast) {
-			setIndex((current) => current + 1);
-			setSelectedOptionId(null);
+			// Quem pediu para subir aos poucos tem uma ordem fixa; para os outros, ela segue as respostas.
+			if (question && !store.get(supportsAtom).gradual) {
+				const answer = answersRef.current.get(question.id);
+				const correct = question.options.some(
+					(o) => o.correct && o.id === answer?.optionId,
+				);
+				const last = !correct
+					? "errou"
+					: answer?.certainty === "chute"
+						? "chutou"
+						: "sabia";
+				setState({
+					status: "ready",
+					quiz: {
+						...quiz,
+						questionsJson: reorderRemaining(quiz.questionsJson, index, last),
+					},
+				});
+			}
+			openQuestion(index + 1);
 			return "next";
 		}
 
 		setSubmitting(true);
+		setSubmitError(null);
 		try {
-			const answers = Object.entries(answersRef.current).map(
-				([questionId, optionId]) => ({
-					questionId,
-					optionId,
-				}),
-			);
-			const timeSpentSeconds = Math.max(
-				0,
-				Math.round((Date.now() - startedAtRef.current) / 1000),
-			);
-
 			const result = await trpc.quiz.submitAttempt.mutate({
-				quizId: state.quiz.id,
-				answers,
-				timeSpentSeconds,
+				quizId: quiz.id,
+				answers: [...answersRef.current.values()],
+				timeSpentSeconds: Math.max(
+					0,
+					Math.round((Date.now() - startedAtRef.current) / 1000),
+				),
 			});
 
-			const resultByQuestion = new Map(
+			const correctById = new Map(
 				result.results.map((r) => [r.questionId, r.correct]),
 			);
 			setLastResult({
-				quizId: state.quiz.id,
-				classSessionId: state.quiz.classSessionId,
+				quizId: quiz.id,
+				classSessionId: quiz.classSessionId,
 				score: result.score,
 				correct: result.correct,
 				total: result.total,
-				topics: state.quiz.questionsJson.map((q) => ({
+				topics: quiz.questionsJson.map((q) => ({
 					questionId: q.id,
 					label: q.topic,
-					correct: resultByQuestion.get(q.id) ?? false,
+					correct: correctById.get(q.id) ?? false,
+					certainty: answersRef.current.get(q.id)?.certainty,
+					source: q.source?.title,
 				})),
 			});
 			return "submitted";
 		} catch (err) {
-			setState({
-				status: "error",
-				message:
-					err instanceof TrpcClientError || err instanceof Error
-						? err.message
-						: "Não foi possível enviar suas respostas.",
-			});
+			// As respostas continuam guardadas: tocar de novo tenta enviar outra vez.
+			setSubmitError(messageOf(err, "Não foi possível enviar suas respostas."));
 			return "error";
 		} finally {
 			setSubmitting(false);
 		}
 	}, [
-		state,
+		quiz,
 		question,
-		selectedOptionId,
+		phase,
 		isLast,
-		setIndex,
-		setSelectedOptionId,
+		index,
+		openQuestion,
 		setLastResult,
+		store,
 	]);
 
 	return {
 		status: state.status,
 		errorMessage: state.status === "error" ? state.message : undefined,
+		quizId: quiz?.id,
 		question,
+		sources: sourceTitles(quiz?.questionsJson ?? []),
 		index,
 		total,
 		isLast,
+		phase,
 		selectedOptionId,
-		selectOption,
+		selectOption: setSelectedOptionId,
+		certainty,
+		setCertainty,
+		canCheck,
+		check,
+		reveal,
 		goNext,
 		submitting,
+		submitError,
 	} as const;
 }

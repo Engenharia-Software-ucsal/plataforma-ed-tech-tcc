@@ -4,7 +4,7 @@ import type { EmbeddingProvider } from "../ingestion/ports.js";
 import { type ContextRetriever, InsufficientContextError } from "./ports.js";
 
 const TOP_K = 24;
-const MAX_PER_MATERIAL = 5;
+const MIN_PER_MATERIAL = 5;
 const SPREAD_MAX_CHUNKS = 20;
 
 export function cosineSimilarity(a: number[], b: number[]): number {
@@ -23,7 +23,7 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
 /**
  * Contexto do quiz = trechos de PDF vindos da ingestão.
- * Aula inteira: os mais relevantes, no máximo `MAX_PER_MATERIAL` por documento.
+ * Aula inteira: os mais relevantes, divididos entre os documentos.
  * Um único documento: trechos espalhados pelo arquivo todo, para cobrir o conteúdo inteiro.
  */
 export function createChunkContextRetriever(
@@ -85,11 +85,14 @@ export function createChunkContextRetriever(
 				.map((chunk) => ({ chunk, score: cosineSimilarity(queryVector, chunk.embedding) }))
 				.sort((a, b) => b.score - a.score);
 
+			// Com poucos documentos, cada um cede mais trechos: senão sobraria material de fora.
+			const documentCount = new Set(usable.map((c) => c.courseMaterialId)).size;
+			const maxPerMaterial = Math.max(MIN_PER_MATERIAL, Math.ceil(TOP_K / documentCount));
 			const perMaterial = new Map<string, number>();
 			const picked: typeof usable = [];
 			for (const { chunk } of ranked) {
 				const count = perMaterial.get(chunk.courseMaterialId) ?? 0;
-				if (count >= MAX_PER_MATERIAL) continue;
+				if (count >= maxPerMaterial) continue;
 				perMaterial.set(chunk.courseMaterialId, count + 1);
 				picked.push(chunk);
 				if (picked.length === TOP_K) break;

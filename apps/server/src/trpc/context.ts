@@ -5,15 +5,17 @@ import { validateSession } from "../services/auth.service.js";
 export async function createContext({ req, res }: CreateFastifyContextOptions) {
 	const authHeader = req.headers.authorization;
 	let user = null;
+	let sessionId: string | null = null;
 
 	if (authHeader && authHeader.startsWith("Bearer ")) {
-		const sessionId = authHeader.split(" ")[1];
-		if (sessionId) {
-			user = await validateSession(sessionId);
+		const token = authHeader.split(" ")[1];
+		if (token) {
+			sessionId = token;
+			user = await validateSession(token);
 		}
 	}
 
-	return { req, res, db, user };
+	return { req, res, db, user, sessionId };
 }
 
 export type Context = Awaited<ReturnType<typeof createContext>>;

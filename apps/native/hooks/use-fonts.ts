@@ -1,33 +1,25 @@
 import {
-	FunnelSans_500Medium,
-	FunnelSans_600SemiBold,
-} from "@expo-google-fonts/funnel-sans";
-import {
-	Geist_400Regular,
-	Geist_600SemiBold,
-	Geist_700Bold,
-} from "@expo-google-fonts/geist";
+	AtkinsonHyperlegible_400Regular,
+	AtkinsonHyperlegible_700Bold,
+} from "@expo-google-fonts/atkinson-hyperlegible";
 import {
 	GeistMono_400Regular,
 	GeistMono_700Bold,
 } from "@expo-google-fonts/geist-mono";
 import {
-	Inter_400Regular,
-	Inter_600SemiBold,
-	Inter_700Bold,
-} from "@expo-google-fonts/inter";
+	Lexend_400Regular,
+	Lexend_600SemiBold,
+	Lexend_700Bold,
+} from "@expo-google-fonts/lexend";
 import { useFonts } from "expo-font";
 
 export function useAppFontsLoaded(): boolean {
 	const [loaded] = useFonts({
-		Inter: Inter_400Regular,
-		Inter_600SemiBold,
-		Inter_700Bold,
-		Geist: Geist_400Regular,
-		Geist_600SemiBold,
-		Geist_700Bold,
-		FunnelSans: FunnelSans_500Medium,
-		FunnelSans_600SemiBold,
+		Lexend: Lexend_400Regular,
+		Lexend_600SemiBold,
+		Lexend_700Bold,
+		AtkinsonHyperlegible: AtkinsonHyperlegible_400Regular,
+		AtkinsonHyperlegible_700Bold,
 		GeistMono: GeistMono_400Regular,
 		GeistMono_700Bold,
 	});

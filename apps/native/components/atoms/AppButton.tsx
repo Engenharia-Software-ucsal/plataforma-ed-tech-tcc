@@ -34,14 +34,18 @@ export function AppButton({
 			onPress={disabled ? undefined : onPress}
 			disabled={disabled}
 			className={cn(
-				"flex-row items-center justify-center gap-2 rounded-sm-card px-5 py-3",
+				"min-h-12 flex-row items-center justify-center gap-2 rounded-sm-card px-5 py-3",
 				VARIANT_CLASS[variant],
 				disabled && "opacity-50",
 			)}
 			{...props}
 		>
 			{icon}
-			<AppText variant="body" tone="primary" className="font-semibold">
+			<AppText
+				variant="body"
+				tone={variant === "primary" ? "onAccent" : "primary"}
+				className="font-semibold"
+			>
 				{label}
 			</AppText>
 		</Pressable>

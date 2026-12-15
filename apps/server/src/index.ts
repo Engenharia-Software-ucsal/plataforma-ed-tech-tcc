@@ -6,8 +6,10 @@ import {
 	fastifyTRPCPlugin,
 } from "@trpc/server/adapters/fastify";
 import Fastify from "fastify";
-import { pool } from "./db/index.js";
+import { db, pool } from "./db/index.js";
+import { scheduleTrashPurge } from "./services/notes/trash-purge.js";
 import { createContext } from "./trpc/context.js";
+import { loggableError } from "./trpc/errors.js";
 import { type AppRouter, appRouter } from "./trpc/router.js";
 
 export async function buildServer() {
@@ -18,7 +20,8 @@ export async function buildServer() {
 		},
 	});
 
-	await server.register(cors, { origin: true });
+	// O app do celular não usa CORS. Só o Expo no navegador precisa, durante o desenvolvimento.
+	await server.register(cors, { origin: env.NODE_ENV !== "production" });
 
 	await server.register(fastifyTRPCPlugin, {
 		prefix: "/trpc",
@@ -26,13 +29,15 @@ export async function buildServer() {
 			router: appRouter,
 			createContext,
 			onError({ path, error }) {
-				console.error(`Error in tRPC handler on path '${path}':`, error);
+				console.error(
+					`Error in tRPC handler on path '${path}': [${error.code}] ${loggableError(error)}`,
+				);
 			},
 		} satisfies FastifyTRPCPluginOptions<AppRouter>["trpcOptions"],
 	});
 
 	server.get("/", async () => {
-		return { status: "ok", environment: env.NODE_ENV };
+		return { status: "ok" };
 	});
 
 	server.addHook("onClose", async () => {
@@ -44,6 +49,8 @@ export async function buildServer() {
 
 const start = async () => {
 	const server = await buildServer();
+	const stopTrashPurge = scheduleTrashPurge(db, server.log);
+	server.addHook("onClose", async () => stopTrashPurge());
 	try {
 		await server.listen({ port: env.PORT, host: "0.0.0.0" });
 	} catch (err) {

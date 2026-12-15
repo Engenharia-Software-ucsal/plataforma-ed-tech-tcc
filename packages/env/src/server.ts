@@ -13,6 +13,8 @@ export const env = createEnv({
 			.default("development"),
 		GOOGLE_SERVER_CLIENT_ID: z.string().min(1),
 		GOOGLE_CLIENT_SECRET: z.string().min(1),
+		/** Chave que cifra os tokens do Google no banco. Sem ela, usa GOOGLE_CLIENT_SECRET. */
+		TOKEN_ENCRYPTION_KEY: z.string().min(32).optional(),
 	},
 	runtimeEnv: process.env,
 	emptyStringAsUndefined: true,
