@@ -27,7 +27,7 @@ jobs:
     name: 📦 Instalando Dependências
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
 
   code-quality:
@@ -35,7 +35,7 @@ jobs:
     needs: dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: Biome Check
         run: pnpm exec turbo run check --filter=server
@@ -45,7 +45,7 @@ jobs:
     needs: dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: TypeScript Check
         run: pnpm --filter server exec tsc --noEmit
@@ -73,7 +73,7 @@ jobs:
       GOOGLE_SERVER_CLIENT_ID: "test-client-id"
       GOOGLE_CLIENT_SECRET: "test-client-secret"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: Run Tests
         run: pnpm exec turbo run test --filter=server
@@ -83,7 +83,7 @@ jobs:
     needs: [code-quality, typecheck, unit-tests]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: Build Server
         run: pnpm exec turbo run build --filter=server
