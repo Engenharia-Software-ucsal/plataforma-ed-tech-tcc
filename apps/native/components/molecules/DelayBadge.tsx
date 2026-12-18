@@ -1,5 +1,5 @@
-import { TriangleAlert } from "lucide-react-native";
 import { Chip } from "@/components/atoms/Chip";
+import { TriangleAlert } from "@/components/atoms/icons";
 
 export function DelayBadge({ minutes }: { minutes: number }) {
 	if (minutes <= 0) {
@@ -9,7 +9,7 @@ export function DelayBadge({ minutes }: { minutes: number }) {
 		<Chip
 			label={`Atrasado ${minutes} min`}
 			tone="warning"
-			icon={<TriangleAlert size={11} color="#F59E0B" />}
+			icon={<TriangleAlert size={11} color="warning" />}
 		/>
 	);
 }

@@ -13,6 +13,7 @@ jest.mock("@react-native-google-signin/google-signin", () => ({
 		signIn: jest
 			.fn()
 			.mockResolvedValue({ data: { serverAuthCode: "mock-auth-code" } }),
+		signOut: jest.fn().mockResolvedValue(null),
 	},
 	statusCodes: { SIGN_IN_CANCELLED: "SIGN_IN_CANCELLED" },
 	isErrorWithCode: jest.fn().mockReturnValue(false),

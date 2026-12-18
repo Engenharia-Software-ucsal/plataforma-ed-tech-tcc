@@ -34,7 +34,7 @@ export function TabSwitcher({ tabs, activeKey, onChange }: TabSwitcherProps) {
 						{tab.icon}
 						<AppText
 							variant="body"
-							tone={active ? "primary" : "muted"}
+							tone={active ? "onAccent" : "muted"}
 							className="font-semibold text-sm"
 						>
 							{tab.label}

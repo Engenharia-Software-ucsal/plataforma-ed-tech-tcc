@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createClassroomMetadataContextRetriever } from "../src/services/quiz/context-retriever.js";
 import { createFakeQuizGenerator } from "../src/services/quiz/fake-generator.js";
 import type {
 	ContextRetriever,
@@ -10,9 +11,9 @@ import {
 	drawQuiz,
 	ensureBank,
 	pickQuestions,
-	questionRangeFor,
 	seenQuestionIds,
 	shuffle,
+	topUpsSettled,
 } from "../src/services/quiz/question-bank.service.js";
 import { createClassroomMockDatabase } from "./helpers/classroom-mock-db.js";
 
@@ -42,6 +43,7 @@ function drafts(prefix: string, n: number): QuizQuestionDraft[] {
 		],
 		explanation: "e",
 		sourceExcerpt: "s",
+		difficulty: (["facil", "medio", "dificil"] as const)[i % 3],
 	}));
 }
 
@@ -97,20 +99,6 @@ describe("shuffle e pickQuestions", () => {
 	});
 });
 
-describe("questionRangeFor", () => {
-	it("pede de 10 a 20 perguntas com até 2 documentos", () => {
-		for (const count of [0, 1, 2]) {
-			expect(questionRangeFor(count)).toEqual({ minQuestions: 10, maxQuestions: 20 });
-		}
-	});
-
-	it("pede de 15 a 20 perguntas com mais de 2 documentos", () => {
-		for (const count of [3, 12]) {
-			expect(questionRangeFor(count)).toEqual({ minQuestions: 15, maxQuestions: 20 });
-		}
-	});
-});
-
 describe("seenQuestionIds", () => {
 	it("junta as perguntas respondidas por aquele aluno, em qualquer quiz", async () => {
 		const db = createClassroomMockDatabase();
@@ -138,29 +126,7 @@ describe("ensureBank", () => {
 		expect(second.id).toBe(first.id);
 		expect(d.quizGenerator.generate).toHaveBeenCalledTimes(1);
 		expect(d.quizGenerator.generate).toHaveBeenCalledWith(
-			expect.objectContaining({ minQuestions: 10, maxQuestions: 20 }),
-		);
-	});
-
-	it("com mais de 2 PDFs lidos na aula, pede de 15 a 20 perguntas; num único PDF, de 10 a 20", async () => {
-		const db = createClassroomMockDatabase();
-		db.materialsStore.push(
-			readyMaterial("m1", "2026-11-01T10:00:00Z"),
-			readyMaterial("m2", "2026-11-01T10:00:00Z"),
-			readyMaterial("m3", "2026-11-01T10:00:00Z"),
-		);
-		const d = deps();
-
-		await ensureBank(db, d, { classSessionId: CLASS_ID, materialId: null });
-		await ensureBank(db, d, { classSessionId: CLASS_ID, materialId: "m1" });
-
-		expect(d.quizGenerator.generate).toHaveBeenNthCalledWith(
-			1,
-			expect.objectContaining({ minQuestions: 15, maxQuestions: 20 }),
-		);
-		expect(d.quizGenerator.generate).toHaveBeenNthCalledWith(
-			2,
-			expect.objectContaining({ minQuestions: 10, maxQuestions: 20 }),
+			expect.objectContaining({ minQuestions: 5, maxQuestions: 10 }),
 		);
 	});
 
@@ -216,13 +182,14 @@ describe("ensureBank", () => {
 		const first = await ensureBank(db, d, scope);
 		expect(first.sourceIngestedAt).toEqual(new Date("2026-11-01T10:00:00Z"));
 
+		await topUpsSettled();
 		db.materialsStore.push(readyMaterial("m2", "2026-11-05T10:00:00Z"));
 		const second = await ensureBank(db, d, scope);
 
 		expect(second.id).toBe(first.id);
 		expect((second.questionsJson as unknown[]).length).toBe(20);
 		expect(second.sourceIngestedAt).toEqual(new Date("2026-11-05T10:00:00Z"));
-		expect(d.contextRetriever.getContext).toHaveBeenLastCalledWith(CLASS_ID, { materialIds: ["m2"] });
+		expect(d.contextRetriever.getContext).toHaveBeenCalledWith(CLASS_ID, { materialIds: ["m2"] });
 		expect(generate).toHaveBeenCalledTimes(2);
 	});
 
@@ -237,6 +204,7 @@ describe("ensureBank", () => {
 		const scope = { classSessionId: CLASS_ID, materialId: null };
 
 		await ensureBank(db, d, scope);
+		await topUpsSettled();
 		db.materialsStore.push(readyMaterial("m2", "2026-11-05T10:00:00Z"));
 		const merged = await ensureBank(db, d, scope);
 
@@ -255,12 +223,14 @@ describe("ensureBank", () => {
 		const scope = { classSessionId: CLASS_ID, materialId: null };
 
 		const first = await ensureBank(db, d, scope);
+		await topUpsSettled();
 		db.materialsStore.push(readyMaterial("m2", "2026-11-05T10:00:00Z"));
 
 		const failed = await ensureBank(db, d, scope);
 		expect((failed.questionsJson as unknown[]).length).toBe(10);
 		expect(failed.sourceIngestedAt).toEqual(first.sourceIngestedAt);
 
+		await topUpsSettled();
 		const retried = await ensureBank(db, d, scope);
 		expect((retried.questionsJson as unknown[]).length).toBe(20);
 	});
@@ -276,6 +246,187 @@ describe("ensureBank", () => {
 		await ensureBank(db, d, scope);
 
 		expect(d.quizGenerator.generate).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("completar o banco até a meta", () => {
+	const scope = { classSessionId: CLASS_ID, materialId: null };
+	const chunks = Array.from({ length: 14 }, (_, i) => `conteúdo do trecho${i}`);
+	const retriever = { getContext: vi.fn(async () => chunks) };
+	/** Uma pergunta diferente por vez, sempre apoiada num dos trechos recebidos. */
+	function unique() {
+		let n = 0;
+		return vi.fn(
+			async ({ context, maxQuestions, mix }: Parameters<QuizGenerator["generate"]>[0]) =>
+				drafts("x", maxQuestions).map((d, i) => ({
+					...d,
+					difficulty: i < mix.facil ? "facil" as const : i < mix.facil + mix.medio ? "medio" as const : "dificil" as const,
+					text: `assunto${n++} detalhe${n}`,
+					sourceExcerpt: context[i % context.length] as string,
+				})),
+		);
+	}
+	const saved = (db: any, i = 0) => db.banksStore[i].questionsJson as StoredQuizQuestion[];
+
+	it("entrega a primeira leva na hora e chega a 40 em segundo plano, uma vez só", async () => {
+		const db = createClassroomMockDatabase();
+		const generate = unique();
+		const d = deps({ generator: { id: "teste:modelo", generate }, retriever });
+
+		const first = await ensureBank(db, d, scope);
+		expect(first.questionsJson).toHaveLength(20);
+		await topUpsSettled();
+		expect(saved(db)).toHaveLength(40);
+		expect(generate).toHaveBeenCalledTimes(2);
+
+		// A segunda leva começa pelos trechos que a primeira não usou.
+		const [one, two] = generate.mock.calls.map(([input]) => input);
+		expect(chunks.filter((c) => !one?.context.includes(c)).every((c) => two?.context.includes(c))).toBe(true);
+		expect((two as any).avoid).toHaveLength(20);
+
+		await ensureBank(db, d, scope);
+		await topUpsSettled();
+		expect(generate).toHaveBeenCalledTimes(2);
+	});
+
+	it("completa um banco antigo sem perder as perguntas dele", async () => {
+		const db = createClassroomMockDatabase();
+		const old = stored(10);
+		db.banksStore.push({
+			id: "velho", classSessionId: CLASS_ID, courseMaterialId: null, generator: "teste:modelo",
+			questionsJson: old, sourceIngestedAt: null, createdAt: new Date(), updatedAt: new Date(),
+		});
+		const d = deps({ generator: { id: "teste:modelo", generate: unique() }, retriever });
+
+		expect((await ensureBank(db, d, scope)).questionsJson).toHaveLength(10);
+		await topUpsSettled();
+		expect(saved(db)).toHaveLength(40);
+		const count = (level: string) => saved(db).filter((q) => (q.difficulty ?? "medio") === level).length;
+		expect([count("facil"), count("medio"), count("dificil")]).toEqual([10, 18, 12]);
+		expect(saved(db).slice(0, 10).map((q) => q.id)).toEqual(old.map((q) => q.id));
+	});
+
+	it("se falhar, o quiz segue com o que há e não insiste em seguida", async () => {
+		const db = createClassroomMockDatabase();
+		const good = unique();
+		const generate = vi.fn(good).mockImplementationOnce(good).mockRejectedValue(new Error("sem créditos"));
+		const onTopUpError = vi.fn();
+		const d = { ...deps({ generator: { id: "teste:modelo", generate }, retriever }), onTopUpError };
+
+		await ensureBank(db, d, scope);
+		await topUpsSettled();
+		expect(saved(db)).toHaveLength(20);
+		expect(onTopUpError).toHaveBeenCalledTimes(1);
+
+		await ensureBank(db, d, scope);
+		await topUpsSettled();
+		expect(generate).toHaveBeenCalledTimes(2);
+	});
+
+	it("documento novo que chega no meio não perde perguntas: entra no quiz seguinte", async () => {
+		const db = createClassroomMockDatabase();
+		db.materialsStore.push(readyMaterial("m1", "2026-11-01T10:00:00Z"));
+		const d = deps({ generator: { id: "teste:modelo", generate: unique() }, retriever });
+		const first = await ensureBank(db, d, scope);
+
+		db.materialsStore.push(readyMaterial("m2", "2026-11-05T10:00:00Z"));
+		const during = await ensureBank(db, d, scope);
+		expect(during.sourceIngestedAt).toEqual(first.sourceIngestedAt);
+		await topUpsSettled();
+		expect(saved(db)).toHaveLength(40);
+
+		const after = await ensureBank(db, d, scope);
+		expect(after.questionsJson).toHaveLength(60);
+		expect(after.sourceIngestedAt).toEqual(new Date("2026-11-05T10:00:00Z"));
+		await topUpsSettled();
+		expect(saved(db)).toHaveLength(60);
+	});
+
+	it("para quando a IA só devolve repetidas", async () => {
+		const db = createClassroomMockDatabase();
+		const generate = vi.fn(async () => drafts("nova", 12));
+		const d = deps({ generator: { id: "teste:modelo", generate }, retriever });
+
+		await ensureBank(db, d, scope);
+		await topUpsSettled();
+		await ensureBank(db, d, scope);
+		await topUpsSettled();
+		expect(saved(db)).toHaveLength(12);
+		expect(generate).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("perguntas feitas a partir de avisos", () => {
+	const scope = { classSessionId: CLASS_ID, materialId: null };
+	const notice = {
+		id: "aviso",
+		classSessionId: CLASS_ID,
+		title: "Aviso: Boa tarde, pessoal!",
+		fileUrl: "",
+		materialType: "announcement",
+		ingestionStatus: "pending",
+		summary:
+			"Boa tarde, pessoal! A prova da segunda unidade será na sala 202, às dezenove horas.",
+	};
+	const fromNotice = (n: number) =>
+		stored(n).map((q) => ({
+			...q,
+			id: `aviso-${q.id}`,
+			sourceExcerpt:
+				"A prova da segunda unidade será na sala 202, às dezenove horas.",
+		}));
+	const bankOf = (questionsJson: StoredQuizQuestion[]) => ({
+		id: "antigo",
+		classSessionId: CLASS_ID,
+		courseMaterialId: null,
+		generator: "outro:modelo",
+		questionsJson,
+		sourceIngestedAt: new Date("2026-12-14T10:00:00Z"),
+		createdAt: new Date("2026-12-14T10:00:00Z"),
+		updatedAt: new Date("2026-12-14T10:00:00Z"),
+	});
+
+	it("não usa um banco que só tem perguntas de aviso: gera outro dos documentos", async () => {
+		const db = createClassroomMockDatabase();
+		db.materialsStore.push(notice, readyMaterial("m1", "2026-12-14T09:00:00Z"));
+		db.banksStore.push(bankOf(fromNotice(10)));
+		const d = deps();
+
+		const bank = await ensureBank(db, d, scope);
+
+		expect(d.quizGenerator.generate).toHaveBeenCalledTimes(1);
+		expect(bank.id).not.toBe("antigo");
+	});
+
+	it("num banco misto, sorteia só as que vieram de documento", async () => {
+		const db = createClassroomMockDatabase();
+		db.materialsStore.push(notice, readyMaterial("m1", "2026-12-14T09:00:00Z"));
+		db.banksStore.push(bankOf([...fromNotice(7), ...stored(3)]));
+		const d = deps();
+
+		const bank = await ensureBank(db, d, scope);
+
+		expect(
+			(bank.questionsJson as StoredQuizQuestion[]).map((q) => q.id),
+		).toEqual(["q0", "q1", "q2"]);
+	});
+
+	it("sem leitura de PDF, o contexto também deixa de fora avisos e atividades", async () => {
+		const db = createClassroomMockDatabase();
+		const retriever = createClassroomMetadataContextRetriever(db);
+		db.materialsStore.push(notice);
+		expect(await retriever.getContext(CLASS_ID)).toEqual([]);
+
+		db.materialsStore.push({
+			...notice,
+			id: "pdf",
+			title: "Slides.pdf",
+			materialType: "pdf",
+			summary: "Normalização até a 3FN.",
+		});
+		expect(await retriever.getContext(CLASS_ID)).toEqual([
+			"[Slides.pdf] Normalização até a 3FN.",
+		]);
 	});
 });
 
@@ -297,5 +448,46 @@ describe("drawQuiz", () => {
 		expect(questions.every((q) => bankIds.has(q.id))).toBe(true);
 		expect(quiz.title).toContain("Todos os materiais");
 		expect(db.quizzesStore).toHaveLength(1);
+	});
+
+	it("sobe o nível de quem acerta, desce o de quem erra e ignora outra matéria", async () => {
+		const db = createClassroomMockDatabase();
+		const levels = ["facil", "medio", "dificil"] as const;
+		db.banksStore.push({
+			id: "b", classSessionId: CLASS_ID, courseMaterialId: null, generator: "teste:modelo", sourceIngestedAt: null,
+			questionsJson: stored(60).map((q, i) => ({ ...q, difficulty: levels[i % 3], bankComplete: true })),
+			createdAt: new Date(), updatedAt: new Date(),
+		});
+		const draw = async (userId: string) => {
+			const quiz = await drawQuiz(db, deps(), { userId, classSessionId: CLASS_ID, materialId: null, scopeLabel: "x" });
+			return { quiz, got: (quiz.questionsJson as StoredQuizQuestion[]).map((q) => q.difficulty) };
+		};
+		const answer = (userId: string, quiz: any, correct: boolean, certainty = "certeza", quizId = quiz.id) =>
+			db.attemptsStore.push({
+				id: crypto.randomUUID(), userId, quizId, createdAt: new Date(),
+				answersJson: quiz.questionsJson.map((q: StoredQuizQuestion) => ({
+					questionId: q.id, certainty, optionId: q.options.find((o) => o.correct === correct)?.id,
+				})),
+			});
+
+		const start = ["facil", "medio", "medio", "medio", "dificil"];
+		const ana = await draw("ana");
+		expect(ana.got).toEqual(start);
+		expect(ana.quiz.questionsJson).not.toContainEqual(expect.objectContaining({ bankComplete: true }));
+		answer("ana", ana.quiz, true);
+		expect((await draw("ana")).got).toEqual(["medio", "medio", "dificil", "dificil", "dificil"]);
+
+		const bia = await draw("bia");
+		answer("bia", bia.quiz, false);
+		expect((await draw("bia")).got).toEqual(["facil", "facil", "medio", "medio", "medio"]);
+
+		const caio = await draw("caio");
+		answer("caio", caio.quiz, true, "chute");
+		expect((await draw("caio")).got).toEqual(start);
+
+		const davi = await draw("davi");
+		db.quizzesStore.push({ ...davi.quiz, id: "outra", classSessionId: "outra-aula" });
+		answer("davi", davi.quiz, true, "certeza", "outra");
+		expect((await draw("davi")).got).toEqual(start);
 	});
 });

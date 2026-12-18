@@ -37,7 +37,11 @@ jobs:
           
           # Extrai o link de download direto do JSON gerado
           APK_URL=$(jq -r '.[0].artifacts.buildUrl' build_info.json)
-          echo "APK_URL=$APK_URL" >> $GITHUB_ENV
+          if [[ ! "$APK_URL" =~ ^https://(expo\.dev|.*\.expo\.dev|storage\.googleapis\.com)/ ]]; then
+            echo "URL de APK inválida: $APK_URL" >&2
+            exit 1
+          fi
+          echo "APK_URL=$APK_URL" >> "$GITHUB_ENV"
           
           # Baixa o APK
           wget -O busuucsal.apk "$APK_URL"
@@ -45,10 +49,11 @@ jobs:
       - name: 🏷️ Criar Release no GitHub
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release create ${{ github.ref_name }} \
+          gh release create "$TAG_NAME" \
             ./apps/native/busuucsal.apk \
-            --title "Release ${{ github.ref_name }}" \
+            --title "Release $TAG_NAME" \
             --notes "🎉 Nova versão lançada! 
             
             O pacote APK para Android está anexado abaixo para download direto.

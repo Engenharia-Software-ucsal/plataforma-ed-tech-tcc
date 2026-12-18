@@ -4,6 +4,7 @@ import type { FileDownloader } from "./ports.js";
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3/files";
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 30_000;
 
 export function createDriveFileDownloader(): FileDownloader {
 	return {
@@ -17,17 +18,27 @@ export function createDriveFileDownloader(): FileDownloader {
 
 			const meta = await client.request<{ mimeType?: string; size?: string }>({
 				url: `${DRIVE_API}/${id}?fields=mimeType,size`,
+				timeout: DOWNLOAD_TIMEOUT_MS,
 			});
 			const mimeType = meta.data.mimeType ?? "application/octet-stream";
-			if (Number(meta.data.size ?? 0) > MAX_FILE_BYTES) {
+			if (mimeType !== "application/pdf") {
+				return { buffer: new Uint8Array(0), mimeType };
+			}
+			const declaredSize = Number(meta.data.size);
+			if (Number.isFinite(declaredSize) && declaredSize > MAX_FILE_BYTES) {
 				throw new Error("Arquivo maior que 25 MB.");
 			}
 
 			const file = await client.request<ArrayBuffer>({
 				url: `${DRIVE_API}/${id}?alt=media`,
 				responseType: "arraybuffer",
+				timeout: DOWNLOAD_TIMEOUT_MS,
 			});
-			return { buffer: new Uint8Array(file.data), mimeType };
+			const buffer = new Uint8Array(file.data);
+			if (buffer.byteLength > MAX_FILE_BYTES) {
+				throw new Error("Arquivo maior que 25 MB.");
+			}
+			return { buffer, mimeType };
 		},
 	};
 }

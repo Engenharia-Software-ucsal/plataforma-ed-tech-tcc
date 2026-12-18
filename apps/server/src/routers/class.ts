@@ -3,23 +3,45 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { classSessions, courseMaterials } from "../db/schema/index.js";
 import {
+	assertEnrolled,
 	isUserEnrolled,
 	listClassesForUser,
 	listMaterialsForClasses,
 } from "../services/class-enrollment.service.js";
 import { syncClassroomForUser } from "../services/classroom.service.js";
 import { startBackgroundIngestion } from "../services/ingestion/background.js";
-import { protectedProcedure, publicProcedure, router } from "../trpc/index.js";
+import { protectedProcedure, router } from "../trpc/index.js";
+import { formatTimeAgo } from "../utils/time-ago.js";
+
+const clockTime = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/);
+
+/** Aulas do aluno com os materiais, como estão guardadas no banco. */
+async function savedCourses(db: any, userId: string) {
+	const sessions = await listClassesForUser(db, userId);
+	const materials = await listMaterialsForClasses(
+		db,
+		sessions.map((s) => s.id),
+	);
+	return sessions.map((session) => ({
+		...session,
+		materials: materials.filter((m) => m.classSessionId === session.id),
+	}));
+}
 
 export const classRouter = router({
+	/** O que já foi sincronizado antes: aparece na hora e vale quando o Classroom falha. */
+	saved: protectedProcedure.query(({ ctx }) =>
+		savedCourses(ctx.db, ctx.user.id),
+	),
+
 	list: protectedProcedure
-		.input(z.object({ semester: z.string().optional() }).optional())
+		.input(z.object({ semester: z.string().max(16).optional() }).optional())
 		.query(({ ctx, input }) =>
 			listClassesForUser(ctx.db, ctx.user.id, input?.semester),
 		),
 
 	byId: protectedProcedure
-		.input(z.object({ id: z.string().min(1) }))
+		.input(z.object({ id: z.string().min(1).max(128) }))
 		.query(async ({ ctx, input }) => {
 			const enrolled = await isUserEnrolled(ctx.db, ctx.user.id, input.id);
 			const [session] = enrolled
@@ -35,37 +57,18 @@ export const classRouter = router({
 				});
 			}
 
-			const materials = await ctx.db
+			const rawMaterials = await ctx.db
 				.select()
 				.from(courseMaterials)
 				.where(eq(courseMaterials.classSessionId, session.id));
+			const materials = rawMaterials.map(
+				({ ingestionError: _omit, ...material }) => material,
+			);
 
 			return {
 				...session,
 				materials,
 			};
-		}),
-
-	create: publicProcedure
-		.input(
-			z.object({
-				startTime: z.string(),
-				endTime: z.string(),
-				subject: z.string(),
-				professor: z.string(),
-				room: z.string(),
-				topics: z.array(z.string()).optional(),
-				difficultyLevel: z.enum(["facil", "medio", "dificil"]).default("medio"),
-				difficultyScore: z.string().default("0.0"),
-				difficultyReviewCount: z.number().int().nonnegative().default(0),
-			}),
-		)
-		.mutation(async ({ ctx, input }) => {
-			const [created] = await ctx.db
-				.insert(classSessions)
-				.values(input)
-				.returning();
-			return created;
 		}),
 
 	syncFromClassroom: protectedProcedure.mutation(async ({ ctx }) => {
@@ -74,24 +77,15 @@ export const classRouter = router({
 			userId: ctx.user.id,
 			refreshToken: ctx.user.googleRefreshToken ?? null,
 		});
-		const sessions = await listClassesForUser(ctx.db, ctx.user.id);
-		const allMaterials = await listMaterialsForClasses(
-			ctx.db,
-			sessions.map((s) => s.id),
-		);
+		const courses = await savedCourses(ctx.db, ctx.user.id);
 
 		startBackgroundIngestion({
 			db: ctx.db,
 			userId: ctx.user.id,
 			refreshToken: ctx.user.googleRefreshToken,
-			classSessionIds: sessions.map((s) => s.id),
+			classSessionIds: courses.map((c) => c.id),
 			log: ctx.req.log,
 		});
-
-		const courses = sessions.map((c) => ({
-			...c,
-			materials: allMaterials.filter((m) => m.classSessionId === c.id),
-		}));
 
 		return {
 			...syncResult,
@@ -99,22 +93,28 @@ export const classRouter = router({
 		};
 	}),
 
-	updateSchedule: publicProcedure
+	updateSchedule: protectedProcedure
 		.input(
 			z.object({
-				id: z.string().min(1),
-				startTime: z.string().min(1),
-				endTime: z.string().min(1),
-				room: z.string().min(1),
+				id: z.string().min(1).max(128),
+				startTime: clockTime,
+				endTime: clockTime,
+				room: z.string().trim().min(1).max(120),
+				/** 0 (domingo) a 6 (sábado). Ausente = mantém os dias atuais. */
+				weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
+			await assertEnrolled(ctx, input.id);
 			const [updated] = await ctx.db
 				.update(classSessions)
 				.set({
 					startTime: input.startTime,
 					endTime: input.endTime,
 					room: input.room,
+					...(input.weekdays
+						? { weekdays: [...new Set(input.weekdays)].sort((a, b) => a - b) }
+						: {}),
 					updatedAt: new Date(),
 				})
 				.where(eq(classSessions.id, input.id))
@@ -135,11 +135,19 @@ export const classRouter = router({
 		const materials = await listMaterialsForClasses(
 			ctx.db,
 			sessions.map((s) => s.id),
+			{ withSummary: true },
 		);
 
 		const sessionMap = new Map(sessions.map((s) => [s.id, s]));
 
-		return materials.map((mat, index) => {
+		// `createdAt` é quando o item chegou ao app; a data da postagem no Classroom ainda não é guardada.
+		const newestFirst = [...materials].sort(
+			(a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+		);
+		const now = new Date();
+
+		return newestFirst.map((mat) => {
+			const timeAgo = formatTimeAgo(mat.createdAt, now);
 			const session = sessionMap.get(mat.classSessionId);
 			const subject = session?.subject ?? "Disciplina UCSAL";
 			const professor = session?.professor ?? "Docente UCSAL";
@@ -150,8 +158,10 @@ export const classRouter = router({
 					iconName: "graduation-cap" as const,
 					iconTone: "accent" as const,
 					title: mat.title,
-					description: mat.summary ?? `${professor} publicou um aviso em ${subject}`,
-					timeAgo: index === 0 ? "agora" : `${index * 15} min`,
+					description:
+						mat.summary ?? `${professor} publicou um aviso em ${subject}`,
+					timeAgo,
+					createdAt: mat.createdAt,
 					read: false,
 					materialType: mat.materialType,
 					classSessionId: mat.classSessionId,
@@ -165,7 +175,8 @@ export const classRouter = router({
 					iconTone: "warning" as const,
 					title: "Nova atividade no Classroom",
 					description: `${subject}: ${mat.title}`,
-					timeAgo: "1h",
+					timeAgo,
+					createdAt: mat.createdAt,
 					read: false,
 					materialType: mat.materialType,
 					classSessionId: mat.classSessionId,
@@ -178,8 +189,9 @@ export const classRouter = router({
 				iconTone: "accent" as const,
 				title: "Novo material sincronizado",
 				description: `${professor} enviou ${mat.title} (${subject})`,
-				timeAgo: "2h",
-				read: index > 2,
+				timeAgo,
+				createdAt: mat.createdAt,
+				read: false,
 				materialType: mat.materialType,
 				classSessionId: mat.classSessionId,
 			};

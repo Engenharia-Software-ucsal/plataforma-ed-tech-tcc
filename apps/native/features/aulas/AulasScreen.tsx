@@ -1,117 +1,104 @@
 import { type Href, useRouter } from "expo-router";
-import { RefreshCw } from "lucide-react-native";
-import { useEffect } from "react";
 import { Pressable, View } from "react-native";
 import { AppText } from "@/components/atoms/AppText";
 import { Container } from "@/components/container";
+import { ScreenHeader } from "@/components/molecules/ScreenHeader";
+import { SectionTitle } from "@/components/molecules/SettingsList";
+import { SyncRow } from "@/components/molecules/SyncRow";
 import { ClassCard } from "@/components/organisms/ClassCard";
-import { NextClassHero } from "@/components/organisms/NextClassHero";
 import { useAulasViewModel } from "@/features/aulas/aulas.viewmodel";
+import type { ClassroomSyncStatus } from "@/state/classroom";
+
+const EMPTY_MESSAGE: Record<ClassroomSyncStatus, string> = {
+	idle: "Toque em Atualizar para buscar suas aulas no Classroom.",
+	syncing: "Buscando suas aulas no Classroom...",
+	synced: "Nenhuma aula encontrada no seu Classroom.",
+	error: "Suas aulas vão aparecer aqui depois de atualizar.",
+};
 
 export function AulasScreen() {
 	const router = useRouter();
 	const {
 		next,
-		sessions,
+		others,
+		missingWeekdays,
 		semesters,
 		selectedSemester,
 		setSelectedSemester,
 		syncStatus,
-		lastSyncedAt,
-		syncClassroom,
+		dueCount,
 	} = useAulasViewModel();
-	const semesterOptions = [...semesters, "todos"];
-
-	useEffect(() => {
-		if (process.env.NODE_ENV !== "test") {
-			syncClassroom();
-		}
-	}, [syncClassroom]);
+	const openClass = (id: string) =>
+		router.push(`/aula-detalhes?id=${id}` as Href);
 
 	return (
-		<Container className="bg-surface-primary">
-			<View className="gap-6 p-5">
-				<View className="gap-1">
-					<View className="flex-row items-center justify-between">
-						<AppText
-							variant="heading"
-							tone="primary"
-							className="font-bold text-[28px]"
-						>
-							Aulas
-						</AppText>
-						<Pressable
-							testID="sync-classroom-button"
-							onPress={() => syncClassroom()}
-							className="flex-row items-center gap-1.5 rounded-lg-card border border-border-subtle bg-surface-secondary px-3 py-2"
-						>
-							<RefreshCw size={14} color="#582CFF" />
-							<AppText
-								variant="caption"
-								tone="primary"
-								className="font-semibold text-xs"
-							>
-								{syncStatus === "syncing" ? "Sincronizando..." : "Sincronizar"}
-							</AppText>
-						</Pressable>
-					</View>
-					{lastSyncedAt && (
-						<AppText variant="caption" tone="muted" className="text-xs">
-							{lastSyncedAt}
-						</AppText>
-					)}
-				</View>
+		<Container className="bg-surface-primary" insideTabs>
+			<View className="gap-5 p-5">
+				<ScreenHeader title="Aulas" guide="aulas" />
+				<SyncRow />
 
-				<View className="flex-row flex-wrap gap-2">
-					{semesterOptions.map((sem) => {
-						const isActive = selectedSemester === sem;
-						const label = sem === "todos" ? "Todos" : sem;
-						return (
-							<Pressable
-								key={sem}
-								testID={`semester-chip-${sem}`}
-								onPress={() => setSelectedSemester(sem)}
-								className={`rounded-full border px-3.5 py-1.5 ${
-									isActive
-										? "border-brand-primary bg-brand-primary"
-										: "border-border-subtle bg-surface-secondary"
-								}`}
-							>
-								<AppText
-									variant="caption"
-									tone={isActive ? "primary" : "muted"}
-									className={`font-semibold text-xs ${
-										isActive ? "text-white" : ""
+				{semesters.length > 1 && (
+					<View className="flex-row flex-wrap gap-2">
+						{[...semesters, "todos"].map((semester) => {
+							const active = selectedSemester === semester;
+							return (
+								<Pressable
+									key={semester}
+									testID={`semester-chip-${semester}`}
+									onPress={() => setSelectedSemester(semester)}
+									accessibilityRole="radio"
+									accessibilityState={{ checked: active }}
+									className={`min-h-11 justify-center rounded-full border px-4 ${
+										active
+											? "border-accent-primary bg-accent-primary"
+											: "border-border-subtle bg-surface-secondary"
 									}`}
 								>
-									{label}
-								</AppText>
-							</Pressable>
-						);
-					})}
-				</View>
+									<AppText
+										variant="body"
+										tone={active ? "onAccent" : "muted"}
+										className="font-semibold text-sm"
+									>
+										{semester === "todos" ? "Todos" : semester}
+									</AppText>
+								</Pressable>
+							);
+						})}
+					</View>
+				)}
 
-				<NextClassHero session={next} />
+				{next && (
+					<ClassCard
+						session={next.session}
+						next={next.when}
+						dueCount={dueCount(next.session.id)}
+						onPress={() => openClass(next.session.id)}
+					/>
+				)}
+				{missingWeekdays && (
+					<AppText variant="body" tone="muted" className="text-sm leading-5">
+						Para ver sua próxima aula aqui, abra uma aula e informe os dias em
+						“Editar horário”.
+					</AppText>
+				)}
 
 				<View className="gap-3">
-					<AppText
-						variant="heading"
-						tone="primary"
-						className="font-semibold text-lg"
-					>
-						Todas as aulas
-					</AppText>
-					<View className="gap-2.5">
-						{sessions.map((session) => (
-							<ClassCard
-								key={session.id}
-								session={session}
-								onPress={() =>
-									router.push(`/aula-detalhes?id=${session.id}` as Href)
-								}
-							/>
-						))}
-					</View>
+					{next && others.length > 0 ? (
+						<SectionTitle>Outras aulas</SectionTitle>
+					) : null}
+					{!next && others.length === 0 && (
+						<AppText variant="body" tone="muted" className="text-[15px]">
+							{EMPTY_MESSAGE[syncStatus]}
+						</AppText>
+					)}
+					{others.map((session) => (
+						<ClassCard
+							key={session.id}
+							session={session}
+							dueCount={dueCount(session.id)}
+							onPress={() => openClass(session.id)}
+						/>
+					))}
 				</View>
 			</View>
 		</Container>

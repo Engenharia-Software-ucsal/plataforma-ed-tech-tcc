@@ -1,3 +1,4 @@
+import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { Provider } from "jotai";
 import { LoginScreen } from "@/features/login/LoginScreen";
@@ -8,159 +9,99 @@ jest.mock("expo-router", () => ({
 	},
 }));
 
+async function renderLogin() {
+	await render(
+		<Provider>
+			<LoginScreen />
+		</Provider>,
+	);
+}
+
+async function press(text: string) {
+	await act(async () => {
+		fireEvent.press(screen.getByText(text));
+	});
+}
+
+const isAccepted = () =>
+	screen.getByTestId("terms-checkbox").props.accessibilityState.checked;
+
 describe("LoginScreen", () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 	});
 
-	it("renders the app name, terms checkbox, and keeps the Google CTA disabled initially", async () => {
-		const {
-			GoogleSignin,
-		} = require("@react-native-google-signin/google-signin");
+	it("diz o que o app lê e só libera o botão depois do aceite", async () => {
+		await renderLogin();
 
-		await render(
-			<Provider>
-				<LoginScreen />
-			</Provider>,
-		);
+		expect(screen.getByText("Plataforma EdTech")).toBeTruthy();
+		expect(screen.getByText("Você pensa, a IA apoia")).toBeTruthy();
+		expect(screen.getByText(/cognitive offloading/)).toBeTruthy();
+		expect(screen.getByText("Apoio para pessoas com deficiência")).toBeTruthy();
+		expect(screen.getByText("Só lê o seu Classroom")).toBeTruthy();
+		expect(screen.getByText("Para entrar, aceite o termo acima.")).toBeTruthy();
 
-		expect(screen.getByText("Compasso UCSAL")).toBeTruthy();
-		expect(
-			screen.getByText(
-				"Li e concordo com o Termo de Consentimento (TCLE) e Tratamento de Dados Acadêmicos (LGPD)",
-			),
-		).toBeTruthy();
-		expect(screen.getByText("Ler Termos")).toBeTruthy();
-		expect(screen.getByText("Entrar com conta UCSAL (Google)")).toBeTruthy();
-
-		// Clicking the button without accepting terms should NOT trigger sign in
-		await act(async () => {
-			fireEvent.press(screen.getByText("Entrar com conta UCSAL (Google)"));
-		});
-
+		await press("Entrar com Google");
 		expect(GoogleSignin.signIn).not.toHaveBeenCalled();
 	});
 
-	it("toggles acceptance of terms and enables Google CTA", async () => {
-		const {
-			GoogleSignin,
-		} = require("@react-native-google-signin/google-signin");
+	it("entra com o termo aceito e volta a bloquear se desmarcar", async () => {
+		await renderLogin();
 
-		await render(
-			<Provider>
-				<LoginScreen />
-			</Provider>,
-		);
-
-		const checkbox = screen.getByTestId("terms-checkbox");
-
-		// Accept terms
-		await act(async () => {
-			fireEvent.press(checkbox);
-		});
-
-		// Now clicking Google CTA should trigger sign in
-		await act(async () => {
-			fireEvent.press(screen.getByText("Entrar com conta UCSAL (Google)"));
-		});
-
+		await press("Li e aceito o termo de consentimento");
+		expect(screen.getByText("Use seu e-mail @ucsal.edu.br")).toBeTruthy();
+		await press("Entrar com Google");
 		expect(GoogleSignin.signIn).toHaveBeenCalledTimes(1);
+		// Enquanto o login corre, o botão diz "Entrando…".
+		await screen.findByText("Entrar com Google");
 
-		// Uncheck terms
-		await act(async () => {
-			fireEvent.press(checkbox);
-		});
-
-		// Clicking again should not trigger another call
-		await act(async () => {
-			fireEvent.press(screen.getByText("Entrar com conta UCSAL (Google)"));
-		});
-
+		await press("Li e aceito o termo de consentimento");
+		await press("Entrar com Google");
 		expect(GoogleSignin.signIn).toHaveBeenCalledTimes(1);
 	});
 
-	it("opens and closes the TCLE modal via 'Ler Termos' and the 'Fechar' button", async () => {
-		await render(
-			<Provider>
-				<LoginScreen />
-			</Provider>,
-		);
+	it("mostra o termo inteiro e marca o aceite no fim da leitura", async () => {
+		await renderLogin();
+		await press("Ler o termo");
 
-		await act(async () => {
-			fireEvent.press(screen.getByText("Ler Termos"));
-		});
+		expect(screen.getByText("1. Para que serve")).toBeTruthy();
+		expect(screen.getByText("2. Base legal")).toBeTruthy();
+		expect(screen.getByText("3. Inteligência artificial")).toBeTruthy();
+		expect(screen.getByText("4. Seus direitos")).toBeTruthy();
 
-		expect(screen.getByText("Termo de Consentimento (TCLE)")).toBeTruthy();
-		expect(screen.getByText("1. Finalidade Pedagógica")).toBeTruthy();
-		expect(screen.getByText("2. Base Legal (LGPD)")).toBeTruthy();
-		expect(
-			screen.getByText("3. Proteção e Privacidade contra Modelos de IA"),
-		).toBeTruthy();
-		expect(screen.getByText("4. Direitos do Titular e Revogação")).toBeTruthy();
-
-		// Close modal via "Fechar" button
-		await act(async () => {
-			fireEvent.press(screen.getByText("Fechar"));
-		});
+		await press("Li e aceito");
+		expect(screen.queryByText("1. Para que serve")).toBeNull();
+		expect(isAccepted()).toBe(true);
 	});
 
-	it("closes the TCLE modal via the close X icon", async () => {
-		await render(
-			<Provider>
-				<LoginScreen />
-			</Provider>,
-		);
+	it("voltar sem aceitar não marca o termo", async () => {
+		await renderLogin();
+		await press("Ler o termo");
+		await press("Voltar sem aceitar");
 
-		await act(async () => {
-			fireEvent.press(screen.getByText("Ler Termos"));
-		});
-
-		expect(screen.getByTestId("close-terms-modal-x")).toBeTruthy();
-
-		await act(async () => {
-			fireEvent.press(screen.getByTestId("close-terms-modal-x"));
-		});
+		expect(screen.queryByText("1. Para que serve")).toBeNull();
+		expect(isAccepted()).toBe(false);
 	});
 
-	it("closes the TCLE modal via onRequestClose", async () => {
-		await render(
-			<Provider>
-				<LoginScreen />
-			</Provider>,
-		);
-
+	it("o botão voltar do Android fecha o termo", async () => {
+		await renderLogin();
+		await press("Ler o termo");
 		await act(async () => {
-			fireEvent.press(screen.getByText("Ler Termos"));
+			screen.getByTestId("terms-modal").props.onRequestClose();
 		});
 
-		const modal = screen.getByTestId("terms-modal");
-		await act(async () => {
-			modal.props.onRequestClose();
-		});
+		expect(screen.queryByText("1. Para que serve")).toBeNull();
+		expect(isAccepted()).toBe(false);
 	});
 
-	it("shows an error message after a failed sign-in when terms are accepted", async () => {
-		const {
-			GoogleSignin,
-		} = require("@react-native-google-signin/google-signin");
+	it("mostra o erro quando o login falha", async () => {
 		(GoogleSignin.signIn as jest.Mock).mockRejectedValueOnce(
 			new Error("network error"),
 		);
+		await renderLogin();
 
-		await render(
-			<Provider>
-				<LoginScreen />
-			</Provider>,
-		);
-
-		// Accept terms
-		await act(async () => {
-			fireEvent.press(screen.getByTestId("terms-checkbox"));
-		});
-
-		await act(async () => {
-			fireEvent.press(screen.getByText("Entrar com conta UCSAL (Google)"));
-		});
+		await press("Li e aceito o termo de consentimento");
+		await press("Entrar com Google");
 
 		expect(await screen.findByText(/network error/)).toBeTruthy();
 	});

@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
 	type CourseMaterial,
 	courseMaterials,
@@ -16,6 +16,7 @@ import {
 
 export const MAX_CHUNKS_PER_MATERIAL = 60;
 const MIN_TEXT_CHARS = 200;
+const inFlightMaterials = new Set<string>();
 
 export type IngestionDeps = {
 	downloader: FileDownloader;
@@ -51,7 +52,9 @@ export async function ingestMaterial(
 			throw new UnsupportedMaterialError(UNSUPPORTED_MESSAGES.scanned);
 		}
 
-		const allChunks = chunkText(text);
+		const allChunks = chunkText(text, {
+			maxChunks: MAX_CHUNKS_PER_MATERIAL + 1,
+		});
 		const chunks = allChunks.slice(0, MAX_CHUNKS_PER_MATERIAL);
 		const vectors = await deps.embedder.embed(chunks, "document");
 		if (vectors.length !== chunks.length) {
@@ -114,7 +117,7 @@ export async function ingestPendingMaterials(
 	const summary: IngestionSummary = { ready: 0, unsupported: 0, failed: 0 };
 	if (options.classSessionIds.length === 0) return summary;
 
-	const claimable = options.retry
+	const claimable: Array<CourseMaterial["ingestionStatus"]> = options.retry
 		? ["pending", "failed", "processing"]
 		: ["pending", "failed"];
 
@@ -126,16 +129,32 @@ export async function ingestPendingMaterials(
 	for (const material of materials) {
 		if (material.materialType !== "pdf") continue;
 		if (!claimable.includes(material.ingestionStatus)) continue;
+		if (inFlightMaterials.has(material.id)) continue;
 
 		const [claimed] = await db
 			.update(courseMaterials)
 			.set({ ingestionStatus: "processing", ingestionError: null })
-			.where(eq(courseMaterials.id, material.id))
+			.where(
+				and(
+					eq(courseMaterials.id, material.id),
+					inArray(courseMaterials.ingestionStatus, claimable),
+				),
+			)
 			.returning();
 		if (!claimed) continue;
 
-		const outcome = await ingestMaterial(db, deps, material, options.refreshToken);
-		summary[outcome] += 1;
+		inFlightMaterials.add(material.id);
+		try {
+			const outcome = await ingestMaterial(
+				db,
+				deps,
+				material,
+				options.refreshToken,
+			);
+			summary[outcome] += 1;
+		} finally {
+			inFlightMaterials.delete(material.id);
+		}
 	}
 
 	return summary;

@@ -41,10 +41,22 @@ function resolveEmbeddingModel(
 const EMBED_BATCH_SIZE = 16;
 const RATE_LIMIT_WAITS_MS = [20_000, 40_000, 60_000];
 
+// Crédito esgotado também chega como 429, mas esperar não resolve.
+function isOutOfCredits(error: unknown): boolean {
+	const lastError = (error as { lastError?: unknown })?.lastError;
+	return /credits? (are|is) depleted/i.test(`${error} ${lastError ?? ""}`);
+}
+
 function isRateLimited(error: unknown): boolean {
+	if (isOutOfCredits(error)) return false;
 	const status = (error as { statusCode?: number })?.statusCode;
 	const lastStatus = (error as { lastError?: { statusCode?: number } })?.lastError?.statusCode;
 	return status === 429 || lastStatus === 429 || /quota|rate limit/i.test(String(error));
+}
+
+/** Na leitura dos PDFs, em segundo plano, vale esperar; na consulta há um aluno olhando para a tela. */
+export function rateLimitWaitsFor(kind: "document" | "query"): number[] {
+	return kind === "document" ? RATE_LIMIT_WAITS_MS : [];
 }
 
 /** Repete a chamada quando o provedor responde "limite excedido", esperando cada vez mais. */
@@ -84,13 +96,16 @@ export function createEmbeddingProviderFromEnv(env: Env = process.env): Embeddin
 			const embeddings: number[][] = [];
 			for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
 				const batch = texts.slice(i, i + EMBED_BATCH_SIZE);
-				const result = await withRateLimitRetry(() =>
-					embedMany({
-						model,
-						values: batch,
-						providerOptions: providerOptions(kind),
-						abortSignal: AbortSignal.timeout(120_000),
-					}),
+				const result = await withRateLimitRetry(
+					() =>
+						embedMany({
+							model,
+							values: batch,
+							providerOptions: providerOptions(kind),
+							abortSignal: AbortSignal.timeout(kind === "document" ? 120_000 : 20_000),
+						}),
+					undefined,
+					rateLimitWaitsFor(kind),
 				);
 				embeddings.push(...result.embeddings);
 			}

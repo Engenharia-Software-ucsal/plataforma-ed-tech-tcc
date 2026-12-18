@@ -27,46 +27,73 @@ describe("useQuizViewModel", () => {
 		expect(result.current.selectedOptionId).toBe(optionId);
 	});
 
-	it("avança para a próxima pergunta e reseta a seleção", async () => {
-		const { result } = await renderQuizViewModel();
-		await waitFor(() => expect(result.current.status).toBe("ready"));
-		await act(async () =>
-			result.current.selectOption(
-				result.current.question?.options[0]?.id as string,
-			),
-		);
+	type Hook = Awaited<ReturnType<typeof renderQuizViewModel>>["result"];
+	const answer = async (result: Hook, certainty: "chute" | "certeza") => {
 		await act(async () => {
-			await result.current.goNext();
-		});
-		expect(result.current.index).toBe(1);
-		expect(result.current.selectedOptionId).toBeNull();
-	});
-
-	it("envia a tentativa ao responder a última pergunta", async () => {
-		const { result } = await renderQuizViewModel();
-		await waitFor(() => expect(result.current.status).toBe("ready"));
-
-		await act(async () =>
 			result.current.selectOption(
 				result.current.question?.options[0]?.id as string,
-			),
-		);
-		await act(async () => {
-			await result.current.goNext();
+			);
+			result.current.setCertainty(certainty);
 		});
-		expect(result.current.isLast).toBe(true);
-
-		await act(async () =>
-			result.current.selectOption(
-				result.current.question?.options[0]?.id as string,
-			),
-		);
-
+		await act(async () => result.current.check());
+	};
+	const next = async (result: Hook) => {
 		let outcome: string | undefined;
 		await act(async () => {
 			outcome = await result.current.goNext();
 		});
-		expect(outcome).toBe("submitted");
+		return outcome;
+	};
+
+	it("não avança sem conferir e limpa a resposta na próxima pergunta", async () => {
+		const { result } = await renderQuizViewModel();
+		await waitFor(() => expect(result.current.status).toBe("ready"));
+		expect(await next(result)).toBe("noop");
+
+		await answer(result, "certeza");
+		expect(result.current.phase).toBe("feedback");
+		expect(await next(result)).toBe("next");
+		expect(result.current).toMatchObject({
+			index: 1,
+			phase: "answer",
+			selectedOptionId: null,
+			certainty: null,
+		});
+	});
+
+	it("envia as respostas com a certeza; a que travou vai sem resposta", async () => {
+		const submit = jest.spyOn(trpc.quiz.submitAttempt, "mutate");
+		const { result } = await renderQuizViewModel();
+		await waitFor(() => expect(result.current.status).toBe("ready"));
+
+		await act(async () => result.current.reveal());
+		await next(result);
+		expect(result.current.isLast).toBe(true);
+		await answer(result, "chute");
+		expect(await next(result)).toBe("submitted");
+		expect(submit.mock.calls[0]?.[0].answers).toEqual([
+			{ questionId: "q2", optionId: "q2-a", certainty: "chute" },
+		]);
+		submit.mockRestore();
+	});
+
+	it("se o envio falhar, guarda as respostas e deixa tentar de novo", async () => {
+		const submit = jest
+			.spyOn(trpc.quiz.submitAttempt, "mutate")
+			.mockRejectedValueOnce(new Error("Sem conexão."));
+		const { result } = await renderQuizViewModel();
+		await waitFor(() => expect(result.current.status).toBe("ready"));
+		await answer(result, "certeza");
+		await next(result);
+		await answer(result, "certeza");
+
+		expect(await next(result)).toBe("error");
+		expect(result.current.status).toBe("ready");
+		expect(result.current.submitError).toBe("Sem conexão.");
+
+		expect(await next(result)).toBe("submitted");
+		expect(submit.mock.calls[1]?.[0].answers).toHaveLength(2);
+		submit.mockRestore();
 	});
 
 	it("gera o quiz da aula inteira quando não há arquivo escolhido", async () => {
@@ -79,6 +106,7 @@ describe("useQuizViewModel", () => {
 		expect(spy).toHaveBeenCalledWith({
 			classSessionId: "aula-1",
 			materialId: undefined,
+			questionCount: 5,
 		});
 	});
 
@@ -86,13 +114,17 @@ describe("useQuizViewModel", () => {
 		const spy = jest.spyOn(trpc.quiz.requestGeneration, "mutate");
 		const { result } = await renderHook(
 			() =>
-				useQuizViewModel({ classSessionId: "aula-1", materialId: "material-9" }),
+				useQuizViewModel({
+					classSessionId: "aula-1",
+					materialId: "material-9",
+				}),
 			{ wrapper: Provider },
 		);
 		await waitFor(() => expect(result.current.status).toBe("ready"));
 		expect(spy).toHaveBeenCalledWith({
 			classSessionId: "aula-1",
 			materialId: "material-9",
+			questionCount: 5,
 		});
 	});
 });

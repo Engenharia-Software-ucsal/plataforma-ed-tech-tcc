@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from "react";
+import type { PropsWithChildren, ReactNode, Ref } from "react";
 import {
 	ScrollView,
 	type ScrollViewProps,
@@ -14,6 +14,11 @@ const AnimatedView = Animated.createAnimatedComponent(View);
 type Props = AnimatedProps<ViewProps> & {
 	className?: string;
 	isScrollable?: boolean;
+	/** Tela da barra de abas: a barra já ocupa o espaço dos botões do celular. */
+	insideTabs?: boolean;
+	/** Fica preso embaixo, sempre à vista, enquanto o resto rola. */
+	footer?: ReactNode;
+	scrollRef?: Ref<ScrollView>;
 	scrollViewProps?: Omit<ScrollViewProps, "contentContainerStyle">;
 };
 
@@ -21,36 +26,48 @@ export function Container({
 	children,
 	className,
 	isScrollable = true,
+	insideTabs = false,
+	footer,
+	scrollRef,
 	scrollViewProps,
 	...props
 }: PropsWithChildren<Props>) {
 	const insets = useSafeAreaInsets();
+	const bottom = insideTabs ? 0 : insets.bottom;
+	// O espaço fica dentro da rolagem: do lado de fora ele vira uma faixa que corta o conteúdo.
+	const contentBottom = footer ? 0 : bottom;
 
 	return (
-		<AnimatedView
-			className={cn("flex-1 bg-background", className)}
-			style={{
-				paddingBottom: insets.bottom,
-			}}
-			{...props}
-		>
+		<AnimatedView className={cn("flex-1 bg-background", className)} {...props}>
 			{isScrollable ? (
 				<ScrollView
+					ref={scrollRef}
 					contentContainerStyle={{
 						flexGrow: 1,
-						paddingTop: 20,
-						paddingLeft: 2,
-						paddingRight: 2,
+						paddingTop: Math.max(insets.top, 12),
+						paddingBottom: contentBottom,
 					}}
 					keyboardShouldPersistTaps="handled"
-					contentInsetAdjustmentBehavior="automatic"
 					{...scrollViewProps}
 				>
 					{children}
 				</ScrollView>
 			) : (
-				<View className="flex-1">{children}</View>
+				<View
+					className="flex-1"
+					style={{ paddingTop: insets.top, paddingBottom: contentBottom }}
+				>
+					{children}
+				</View>
 			)}
+			{footer ? (
+				<View
+					className="border-border-subtle border-t bg-surface-primary px-5 pt-3"
+					style={{ paddingBottom: bottom + 8 }}
+				>
+					{footer}
+				</View>
+			) : null}
 		</AnimatedView>
 	);
 }

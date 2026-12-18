@@ -1,8 +1,9 @@
-import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback } from "react";
+import { GoogleSignin } from "@react-native-google-signin/google-signin";
+import { useAtomValue, useSetAtom } from "jotai";
+import { useCallback, useState } from "react";
 import {
-	CONNECTED_ACCOUNTS,
-	CURRENT_USER,
+	DELETE_CONFIRMATION,
+	isInstitutionalEmail,
 	type UserProfile,
 } from "@/features/perfil/perfil.model";
 import { currentUserAtom } from "@/state/auth";
@@ -11,12 +12,15 @@ import {
 	syncClassroomAtomAction,
 	syncStatusAtom,
 } from "@/state/classroom";
+import { clearLocalSessionAtomAction } from "@/state/session";
+import { trpc } from "@/utils/trpc";
 
 export type PerfilViewModelDeps = {
 	onSignOut?: () => void;
 };
 
-const notificationsEnabledAtom = atom(true);
+/** Folha aberta na tela: confirmar a saída ou controlar os dados. */
+export type PerfilSheet = "signOut" | "data" | null;
 
 function computeInitials(name: string): string {
 	return name
@@ -28,36 +32,89 @@ function computeInitials(name: string): string {
 }
 
 export function usePerfilViewModel({ onSignOut }: PerfilViewModelDeps = {}) {
-	const [notificationsEnabled, setNotificationsEnabled] = useAtom(
-		notificationsEnabledAtom,
-	);
 	const currentUser = useAtomValue(currentUserAtom);
 	const syncStatus = useAtomValue(syncStatusAtom);
 	const lastSyncedAt = useAtomValue(lastSyncedAtAtom);
 	const syncClassroom = useSetAtom(syncClassroomAtomAction);
+	const clearLocalSession = useSetAtom(clearLocalSessionAtomAction);
 
-	const profile: UserProfile = currentUser
+	const [sheet, setSheet] = useState<PerfilSheet>(null);
+	const [busy, setBusy] = useState(false);
+	const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+	const profile: UserProfile | null = currentUser
 		? {
 				name: currentUser.name,
 				email: currentUser.email,
-				initials: computeInitials(currentUser.name) || CURRENT_USER.initials,
+				initials: computeInitials(currentUser.name) || "?",
 			}
-		: CURRENT_USER;
+		: null;
 
-	const toggleNotifications = useCallback(() => {
-		setNotificationsEnabled((current) => !current);
-	}, [setNotificationsEnabled]);
+	const openSheet = useCallback((next: Exclude<PerfilSheet, null>) => {
+		setErrorMessage(null);
+		setSheet(next);
+	}, []);
 
-	const signOut = useCallback(() => {
+	const closeSheet = useCallback(() => {
+		if (busy) return;
+		setErrorMessage(null);
+		setSheet(null);
+	}, [busy]);
+
+	/** Termina o logout: apaga o que há no aparelho e volta ao login. */
+	const finishLocally = useCallback(async () => {
+		// Sem isto o Google reabriria direto na conta anterior no próximo login.
+		await GoogleSignin.signOut().catch(() => {});
+		await clearLocalSession();
+		setSheet(null);
 		onSignOut?.();
-	}, [onSignOut]);
+	}, [clearLocalSession, onSignOut]);
+
+	const signOut = useCallback(async () => {
+		setBusy(true);
+		try {
+			// Encerrar no servidor é só um reforço: sem rede, o aparelho é limpo do mesmo jeito.
+			await trpc.auth.logout.mutate();
+			await finishLocally();
+		} finally {
+			setBusy(false);
+		}
+	}, [finishLocally]);
+
+	const deleteAccount = useCallback(
+		async (confirmation: string) => {
+			if (confirmation !== DELETE_CONFIRMATION) return;
+			setBusy(true);
+			setErrorMessage(null);
+			try {
+				await trpc.auth.deleteAccount.mutate({ confirmation });
+			} catch {
+				// Só limpa o aparelho se o servidor apagou de verdade.
+				setErrorMessage(
+					"Não foi possível excluir agora. Verifique a conexão e tente de novo.",
+				);
+				setBusy(false);
+				return;
+			}
+			try {
+				await finishLocally();
+			} finally {
+				setBusy(false);
+			}
+		},
+		[finishLocally],
+	);
 
 	return {
 		profile,
-		accounts: CONNECTED_ACCOUNTS,
-		notificationsEnabled,
-		toggleNotifications,
+		isInstitutional: profile !== null && isInstitutionalEmail(profile.email),
+		sheet,
+		openSheet,
+		closeSheet,
+		busy,
+		errorMessage,
 		signOut,
+		deleteAccount,
 		syncStatus,
 		lastSyncedAt,
 		syncClassroom,

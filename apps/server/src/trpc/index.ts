@@ -1,7 +1,13 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import type { Context } from "./context.js";
+import { publicErrorMessage } from "./errors.js";
 
-const t = initTRPC.context<Context>().create();
+const t = initTRPC.context<Context>().create({
+	errorFormatter({ shape, error }) {
+		const { stack: _stack, ...data } = shape.data;
+		return { ...shape, message: publicErrorMessage(error), data };
+	},
+});
 
 export const router = t.router;
 export const publicProcedure = t.procedure;

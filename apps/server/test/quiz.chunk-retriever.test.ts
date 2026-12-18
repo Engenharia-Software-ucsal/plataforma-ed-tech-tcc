@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createEmbeddingProviderFromEnv,
 	hasEmbeddingConfig,
+	rateLimitWaitsFor,
 	withRateLimitRetry,
 } from "../src/services/ingestion/embedding-factory.js";
 import type { EmbeddingProvider } from "../src/services/ingestion/ports.js";
@@ -101,12 +102,12 @@ describe("createChunkContextRetriever", () => {
 	it("limita os trechos por documento para cobrir mais de um material", async () => {
 		seedMaterial(db, "m1", "Doc A");
 		seedMaterial(db, "m2", "Doc B");
-		for (let i = 0; i < 10; i++) seedChunk(db, "m1", i, [1, 0, 0]);
+		for (let i = 0; i < 30; i++) seedChunk(db, "m1", i, [1, 0, 0]);
 		seedChunk(db, "m2", 0, [0.5, 0.5, 0], "só do B");
 
 		const context = await createChunkContextRetriever(db, embedder()).getContext(CLASS_ID);
 
-		expect(context.filter((c) => c.startsWith("[Doc A]"))).toHaveLength(5);
+		expect(context.filter((c) => c.startsWith("[Doc A]"))).toHaveLength(12);
 		expect(context).toContain("[Doc B] só do B");
 	});
 
@@ -312,5 +313,23 @@ describe("withRateLimitRetry", () => {
 
 		await expect(withRateLimitRetry(fn, wait, [10])).rejects.toThrow("corrompido");
 		expect(wait).not.toHaveBeenCalled();
+	});
+
+	it("não espera quando os créditos acabaram, mesmo vindo como 429", async () => {
+		const wait = vi.fn(async () => {});
+		const depleted = Object.assign(new Error("Your prepayment credits are depleted."), {
+			statusCode: 429,
+		});
+		const fn = vi.fn().mockRejectedValue(
+			Object.assign(new Error("Failed after 3 attempts."), { lastError: depleted }),
+		);
+
+		await expect(withRateLimitRetry(fn, wait, [10])).rejects.toThrow("Failed");
+		expect(wait).not.toHaveBeenCalled();
+	});
+
+	it("só a leitura em segundo plano espera; a consulta do aluno falha na hora", () => {
+		expect(rateLimitWaitsFor("document").length).toBeGreaterThan(0);
+		expect(rateLimitWaitsFor("query")).toEqual([]);
 	});
 });

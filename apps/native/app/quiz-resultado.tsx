@@ -5,10 +5,11 @@ export default function QuizResultado() {
 	const router = useRouter();
 	return (
 		<QuizResultadoScreen
-			onBack={(classSessionId) =>
-				classSessionId
-					? router.dismissTo(`/aula-detalhes?id=${classSessionId}` as Href)
-					: router.replace("/(tabs)/aulas")
+			// O resultado entra no lugar do quiz: voltar leva à tela que abriu o quiz.
+			onBack={() =>
+				router.canGoBack()
+					? router.back()
+					: router.replace("/(tabs)/hoje" as Href)
 			}
 		/>
 	);

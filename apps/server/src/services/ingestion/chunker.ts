@@ -4,10 +4,14 @@ const DEFAULT_OVERLAP = 250;
 /** Divide o texto em trechos de ~`size` caracteres, preferindo cortar no fim de uma frase. */
 export function chunkText(
 	text: string,
-	{ size = DEFAULT_SIZE, overlap = DEFAULT_OVERLAP } = {},
+	{
+		size = DEFAULT_SIZE,
+		overlap = DEFAULT_OVERLAP,
+		maxChunks,
+	}: { size?: number; overlap?: number; maxChunks?: number } = {},
 ): string[] {
 	const clean = text
-		.replace(/\r/g, "")
+		.replaceAll("\r", "")
 		.replace(/[ \t]+/g, " ")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
@@ -18,6 +22,7 @@ export function chunkText(
 	let start = 0;
 
 	while (start < clean.length) {
+		if (maxChunks !== undefined && chunks.length >= maxChunks) break;
 		let end = Math.min(start + size, clean.length);
 		if (end < clean.length) {
 			const tail = clean.slice(start + minEnd, end);
