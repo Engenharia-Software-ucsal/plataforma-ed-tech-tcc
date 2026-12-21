@@ -17,29 +17,29 @@
 		"db:studio": "drizzle-kit studio"
 	},
 	"dependencies": {
-		"@ai-sdk/google": "^4.0.114",
+		"@ai-sdk/google": "^4.0.145",
 		"@busuucsal-v3/config": "workspace:*",
 		"@busuucsal-v3/env": "workspace:*",
 		"@busuucsal-v3/notes": "workspace:*",
-		"@fastify/cors": "^11.0.1",
-		"@trpc/server": "^11.1.2",
-		"ai": "^7.0.165",
+		"@fastify/cors": "^11.4.3",
+		"@trpc/server": "^11.37.1",
+		"ai": "^7.1.14",
 		"dotenv": "catalog:",
-		"drizzle-orm": "^0.44.2",
-		"fastify": "^5.3.3",
-		"google-auth-library": "^11.1.0",
-		"pg": "^8.23.0",
-		"unpdf": "^2.1.0",
+		"drizzle-orm": "^0.45.4",
+		"fastify": "^5.12.10",
+		"google-auth-library": "^11.4.1",
+		"pg": "^8.23.1",
+		"unpdf": "^3.1.0",
 		"zod": "catalog:"
 	},
 	"devDependencies": {
-		"@electric-sql/pglite": "^0.5.16",
-		"@types/node": "^22.20.1",
+		"@electric-sql/pglite": "^0.6.3",
+		"@types/node": "^26.6.12",
 		"@types/pg": "^8.23.1",
-		"@vitest/coverage-v8": "^3.2.7",
-		"drizzle-kit": "^0.31.5",
-		"tsx": "^4.19.4",
-		"typescript": "^6.0.3",
-		"vitest": "^3.2.4"
+		"@vitest/coverage-v8": "^5.1.2",
+		"drizzle-kit": "^0.31.11",
+		"tsx": "^4.23.16",
+		"typescript": "^7.1.2",
+		"vitest": "^5.1.2"
 	}
 }
